@@ -1,6 +1,6 @@
 import { curvesOf, flatten, type Line } from '../geometry/primitives'
 import {
-  area, boundaryDistance, contains, difference, edges, intersection, sampleLines, union, type Region,
+  area, boundaryDistance, contains, difference, edges, intersection, offset, sampleLines, union, type Region,
 } from '../geometry/region'
 import type { Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
@@ -14,8 +14,8 @@ export interface Score {
   grade: Grade
   /** 左右兩片都已放上放樣圖。 */
   installed: boolean
+  /** 供標示用：放樣圖上沒有木頭的空隙，已去除捨入誤差造成的細縫。 */
   gap: Region
-  excess: Region
   gapArea: number
   excessArea: number
   /** 理想邊界與實際邊界的最大偏差（公分）。 */
@@ -37,14 +37,16 @@ const GRADES: { grade: Grade; fit: number; deviation: number; overlap: number }[
 
 const SAMPLE_STEP = 0.15
 
+/** 窄於 0.1 mm 的細縫肉眼看不見，且近乎退化的多邊形會被繪圖引擎填成大片色塊。 */
+const HAIRLINE = 0.01
+const visible = (r: Region) => offset(offset(r, -HAIRLINE / 2), HAIRLINE / 2)
+
 export function evaluate(level: Level, pieces: Placed[]): Score {
   const placed = pieces.filter((p) => area(intersection(p.region, level.target)) > 0.05)
   const all = placed.reduce<Region>((acc, p) => union(acc, p.region), [])
   const overlapArea = Math.max(0, placed.reduce((s, p) => s + area(p.region), 0) - area(all))
 
   let matched = 0
-  let gap: Region = []
-  let excess: Region = []
   let maxDeviation = 0
   let installed = true
   const byZone = level.zones.map((zone) => {
@@ -52,12 +54,11 @@ export function evaluate(level: Level, pieces: Placed[]): Score {
     const inside = area(intersection(zone.region, mine))
     if (inside < 0.05) installed = false
     matched += inside
-    gap = union(gap, difference(zone.region, mine))
-    excess = union(excess, difference(mine, zone.region))
     if (mine.length) maxDeviation = Math.max(maxDeviation, hausdorff(zone.region, mine))
     return mine
   })
 
+  const gap = difference(level.target, all)
   const fit = (matched / (area(union(level.target, all)) + overlapArea)) * 100
   const boardArea = level.boards.reduce((s, b) => s + area(b.region), 0)
   const passed = GRADES.find((g) => fit >= g.fit && maxDeviation <= g.deviation && overlapArea <= g.overlap)
@@ -65,10 +66,9 @@ export function evaluate(level: Level, pieces: Placed[]): Score {
     fit,
     grade: installed && passed ? passed.grade : 'D',
     installed,
-    gap,
-    excess,
+    gap: visible(gap),
     gapArea: area(gap),
-    excessArea: area(excess),
+    excessArea: area(difference(all, level.target)),
     maxDeviation,
     seam: installed ? seamWidth(level, byZone) : null,
     overlapArea,

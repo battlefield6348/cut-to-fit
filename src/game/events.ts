@@ -7,7 +7,9 @@ export type GameEvent =
   | { type: 'cut'; offcuts: { region: Region; board: number }[] }
   | { type: 'submitted'; grade: Grade }
   /** 兩片開始合併；from 為各材料合併前的擺放。 */
-  | { type: 'merging'; from: Map<number, Pose> }
+  | { type: 'merging'; from: Map<number, Pose>; jammed: boolean }
+  /** 還沒到位就撞在一起。 */
+  | { type: 'bumped' }
   | { type: 'joined' }
   | { type: 'drawn' }
   | { type: 'snapped' }

@@ -13,11 +13,13 @@ export interface Ruler {
 
 export type RulerPart = 'body' | 'start' | 'end'
 
-export function hitRuler(r: Ruler, p: Vec): RulerPart | null {
+/** slack：觸控時尺背與兩端向外放寬的範圍；作圖邊一側不放寬。 */
+export function hitRuler(r: Ruler, p: Vec, slack = 0): RulerPart | null {
   const l = toLocal(r, p)
-  if (l.y < -0.12 || l.y > RULER_WIDTH || l.x < -0.6 || l.x > RULER_LENGTH + 0.6) return null
-  if (l.x < 1) return 'start'
-  if (l.x > RULER_LENGTH - 1) return 'end'
+  const [out, knob] = [slack * 0.6, Math.max(1, Math.min(slack, RULER_LENGTH / 4))]
+  if (l.y < -0.12 || l.y > RULER_WIDTH + out || l.x < -0.6 - out || l.x > RULER_LENGTH + 0.6 + out) return null
+  if (l.x < knob) return 'start'
+  if (l.x > RULER_LENGTH - knob) return 'end'
   return 'body'
 }
 

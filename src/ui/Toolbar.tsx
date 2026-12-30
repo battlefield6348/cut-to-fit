@@ -6,22 +6,19 @@ import {
 } from '../game/store'
 import { icons } from './icons'
 
-const TOOLS: { id: Tool; label: string; key: string }[] = [
-  { id: 'hand', label: '移動', key: '1' },
+const TOOLS: { id: Exclude<Tool, 'hand'>; label: string; key: string }[] = [
   { id: 'ruler', label: '直尺', key: '2' },
   { id: 'compass', label: '圓規', key: '3' },
   { id: 'pencil', label: '鉛筆', key: '4' },
 ]
 
 const COMPASS_MODES: Record<CompassMode, [label: string, hint: string]> = {
-  open: ['開口', '拖曳綠圈針腳移動圓規，拖曳紅圈筆腳調整開口'],
-  arc: ['畫弧', '從圓周任一處拖曳畫弧；移動圓規時開口不變'],
-  trace: ['輪廓轉印', '針腳放在放樣圖的線上，拖曳筆腳沿輪廓移動'],
+  arc: ['畫弧', '綠圈移動、紅圈調開口、黃鈕畫弧'],
+  trace: ['輪廓轉印', '針腳放在放樣圖線上，拖曳黃鈕描形'],
 }
 const PENCIL_MODES: Record<PencilMode, [label: string, hint: string]> = {
-  aux: ['輔助線', '沿直尺邊緣拖曳畫直線，點一下標記定位點'],
+  aux: ['輔助線', '徒手畫線，點一下標記定位點'],
   cut: ['裁切線', '畫下的線直接作為正式裁切線'],
-  assign: ['指定裁切', '點選已畫好的線段作為裁切線，再點一次取消'],
   erase: ['橡皮擦', '點選要擦掉的線'],
 }
 
@@ -38,7 +35,7 @@ function Modes<T extends string>({ label, modes, value, onPick }: { label: strin
 function ContextBar() {
   const { tool, pencilMode, compassMode, faces, outcome, merging } = useGame()
   if (merging) return <Context hint="合併中…" />
-  if (outcome) return <Context hint="紅色為缺口，藍色為多餘材料；可拖曳與縮放檢視細節" />
+  if (outcome) return <Context hint="紅色為縫隙，橘色為卡住的地方；可拖曳與縮放檢視" />
   if (faces) {
     return (
       <Context hint="點選要保留的區域（綠色），其餘將移除">
@@ -50,13 +47,13 @@ function ContextBar() {
   switch (tool) {
     case 'hand':
       return (
-        <Context hint="拖曳材料移動，點選後可用上方圓鈕旋轉；拖曳空白處平移">
+        <Context hint="拖木條移動、拖圓鈕旋轉；點畫好的線設為裁切線">
           <button onClick={resetView}>重置視野</button>
           <button onClick={clearDrawing}>清除畫線</button>
         </Context>
       )
     case 'ruler':
-      return <Context hint="拖曳尺身移動，角度不變；拖曳兩端黃銅鈕旋轉" />
+      return <Context hint="拖尺邊畫線，拖尺身移動，拖兩端銅鈕旋轉" />
     case 'compass':
       return (
         <Context hint={COMPASS_MODES[compassMode][1]}>
@@ -88,7 +85,7 @@ export function Toolbar() {
         <button className="square" disabled={locked || !future.length} onClick={redo} aria-label="重做" title="重做 (Ctrl+Y)">{icons.redo}</button>
         <span className="divider" />
         {TOOLS.map((t) => (
-          <button key={t.id} className="tool" disabled={locked} aria-pressed={tool === t.id} onClick={() => selectTool(t.id)} title={`${t.label} (${t.key})`}>
+          <button key={t.id} className="tool" disabled={locked} aria-pressed={tool === t.id} onClick={() => selectTool(t.id === 'pencil' && tool === 'pencil' ? 'hand' : t.id)} title={`${t.label} (${t.key})`}>
             {icons[t.id]}<span>{t.label}</span>
           </button>
         ))}

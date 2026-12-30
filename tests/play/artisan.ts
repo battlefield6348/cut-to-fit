@@ -3,7 +3,7 @@ import { expect } from 'vitest'
 import { pointAt, transform, type Arc, type Curve } from '../../src/geometry/primitives'
 import { boundaryDistance, bounds, contains, corners, edges, transformRegion } from '../../src/geometry/region'
 import { add, angleOf, dist, lerp, polar, sub, toLocal, toWorld, vec, wrapAngle, type Vec } from '../../src/geometry/vec'
-import { drawFullCircle, pointerDown, pointerMove, pointerUp, rotateHandle } from '../../src/game/controller'
+import { drawFullCircle, penHandle, pointerDown, pointerMove, pointerUp, rotateHandle } from '../../src/game/controller'
 import { beginCut, confirmCut, finishMerge, selectTool, setCompassMode, setPencilMode, setViewport, submit, toggleFace, useGame, zoomAt } from '../../src/game/store'
 import type { Zone } from '../../src/level/types'
 import { compassTip } from '../../src/tools/compass'
@@ -67,7 +67,6 @@ export function ruleLine(a: Vec, b: Vec, mode: 'aux' | 'cut') {
 
 export function moveCompass(needle: Vec) {
   selectTool('compass')
-  setCompassMode('open')
   dragTo(game().compass.needle, needle)
   expect(dist(game().compass.needle, needle), `針腳應落在指定點 ${JSON.stringify([needle, game().compass.needle])}`).toBeLessThan(SNAP_SLIP)
 }
@@ -82,8 +81,9 @@ export function sweep(angle: number) {
   setCompassMode('arc')
   const { compass } = game()
   const steps = Math.ceil(Math.abs(angle) / 0.5)
-  const at = (i: number) => add(compass.needle, polar(compass.angle + (angle * i) / steps, compass.r))
-  dragTo(compassTip(compass), ...Array.from({ length: steps }, (_, i) => at(i + 1)))
+  const pen = penHandle(compass, game().view.zoom)
+  const at = (i: number) => add(compass.needle, polar(compass.angle + (angle * i) / steps, dist(pen, compass.needle)))
+  dragTo(pen, ...Array.from({ length: steps }, (_, i) => at(i + 1)))
 }
 
 /** 複製向量 from→to 到 origin，並留下可吸附的弧線端點。 */
@@ -157,8 +157,7 @@ function orientBoard(zone: Zone): Vec {
 }
 
 function assignCut(c: Curve) {
-  selectTool('pencil')
-  setPencilMode('assign')
+  selectTool('hand')
   for (let u = 0.01; u < 1; u += 0.02) {
     const p = pointAt(c, u)
     if (pickStroke(game().doc, p, 0.02, true)?.stroke.kind !== 'cut') click(p)

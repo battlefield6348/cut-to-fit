@@ -40,6 +40,9 @@ export const startAudio = () => onGameEvent((e) => {
     case 'snapped': return tone(1400, 0, 0.05, 0.03)
     case 'drawn': return noise(3200, 0.16, 0.12)
     case 'joined': return tone(170, 0, 0.16, 0.25)
+    case 'bumped':
+      tone(120, 0, 0.12, 0.3)
+      return noise(500, 0.09, 0.35)
     case 'cut': return noise(900, 0.5, 0.4)
     case 'submitted':
       if (e.grade === 'S') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.11, 1.4, 0.09))

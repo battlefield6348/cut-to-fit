@@ -1,6 +1,6 @@
-import { Application, Container, Graphics, TilingSprite } from 'pixi.js'
-import { rotateHandle } from '../game/controller'
-import { onGameEvent, type GameEvent } from '../game/events'
+import { Application, Container, Graphics, TilingSprite, UPDATE_PRIORITY } from 'pixi.js'
+import { penHandle, rotateHandle } from '../game/controller'
+import { emit, onGameEvent, type GameEvent } from '../game/events'
 import { finishMerge, useGame, type GameState } from '../game/store'
 import { flatten } from '../geometry/primitives'
 import { bounds, makeRegion, transformRegion, type Region } from '../geometry/region'
@@ -8,6 +8,7 @@ import { add, lerp, scale, vec, wrapAngle, type Pose, type Vec } from '../geomet
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
 import { arcFrom, drawPipe, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
+import { Loupe } from './loupe'
 import { createTextures, type Textures } from './textures'
 import { createPencil, createRuler, drawCompass } from './toolViews'
 
@@ -37,6 +38,7 @@ export class Renderer {
   private preview = new Graphics()
   private fx = new Container()
   private pencil = createPencil()
+  private loupe: Loupe | null = null
   private views = new Map<number, PieceView>()
   private animations = new Set<(dt: number) => boolean>()
   private last: GameState | null = null
@@ -59,17 +61,28 @@ export class Renderer {
     this.world.addChild(this.scene, this.benchInk, this.pieceLayer, this.pipe, this.fx, this.overlay, this.toolLayer, this.preview)
     this.app.stage.addChild(this.bench, this.world, this.pencil)
     this.app.ticker.add((t) => this.frame(t.deltaMS))
+    // 需在主畫面畫完之後才能擷取
+    this.app.ticker.add(() => this.syncLoupe(), undefined, UPDATE_PRIORITY.UTILITY)
     this.cleanup.push(onGameEvent((e) => this.onEvent(e)))
   }
 
   destroy() {
     this.cleanup.forEach((f) => f())
+    this.loupe?.destroy()
     this.app.destroy(false, { children: true, texture: true })
   }
 
   /** 鉛筆跟隨游標；離開畫布時為 null。 */
   setPointer(p: Vec | null) {
     this.pointer = p
+  }
+
+  private syncLoupe() {
+    const { lens, view, viewport } = useGame.getState()
+    if (!lens) return this.loupe?.hide()
+    this.loupe ??= new Loupe(this.app.canvas)
+    const screen = (p: Vec) => vec((p.x - view.x) * view.zoom, (p.y - view.y) * view.zoom)
+    this.loupe.show(screen(lens), screen(this.pointer ?? lens), viewport)
   }
 
   private frame(dt: number) {
@@ -94,7 +107,7 @@ export class Renderer {
     if (changed('ruler')) applyPose(this.ruler, s.ruler)
     if (changed('compass', 'tool', 'compassMode') || zoomed) {
       const active = s.tool === 'compass'
-      drawCompass(this.compass, s.compass, active, active && s.compassMode === 'arc', s.view.zoom)
+      drawCompass(this.compass, s.compass, penHandle(s.compass, s.view.zoom), active, active && s.compassMode === 'arc', s.view.zoom)
     }
     if (changed('faces', 'outcome', 'tool', 'merging')) this.toolLayer.alpha = s.faces || s.outcome || s.merging ? 0.12 : s.tool === 'hand' ? 0.9 : 1
     if (changed('merging', 'outcome')) this.pipe.visible = s.merging || !!s.outcome
@@ -185,8 +198,9 @@ export class Renderer {
       return
     }
     if (outcome) {
-      fillRegion(g, outcome.gap, { color: 0xd1382a, alpha: 0.75 })
-      fillRegion(g, outcome.excess, { color: 0x2f6fb3, alpha: 0.75 })
+      fillRegion(g, outcome.gap, { color: 0xd1382a, alpha: 0.45 })
+      fillRegion(g, outcome.contact, { color: 0xf0a020, alpha: 0.95 })
+      strokeRegion(g, outcome.contact, { width: 2 * unit, color: 0xf0a020 })
       return
     }
     const piece = doc.pieces.find((p) => p.id === selected)
@@ -224,7 +238,7 @@ export class Renderer {
   // ── 動畫 ─────────────────────────────
 
   private onEvent(e: GameEvent) {
-    if (e.type === 'merging') return reducedMotion() ? finishMerge() : this.mergePieces(e.from)
+    if (e.type === 'merging') return reducedMotion() ? finishMerge() : this.mergePieces(e.from, e.jammed)
     if (reducedMotion()) return
     if (e.type === 'cut') e.offcuts.forEach((o) => this.dropOffcut(o.region, o.board))
     if (e.type === 'submitted' && e.grade === 'S') this.glow(useGame.getState().level.target)
@@ -241,15 +255,27 @@ export class Renderer {
     })
   }
 
-  /** 先退到滑入方向的外側並轉正，再滑向中間咬合；牆角關卡全程貼著牆面。 */
-  private mergePieces(from: Map<number, Pose>) {
+  /** 先退到滑入方向的外側並轉正，再滑向中間咬合；牆角關卡全程貼著牆面。卡住時撞上後彈開一點，再頂在一起。 */
+  private mergePieces(from: Map<number, Pose>, jammed: boolean) {
     const { doc, level } = useGame.getState()
     const APART = 4
     const TURN = 0.4
     const moves = doc.pieces.flatMap((p) => {
       const start = from.get(p.id)
-      return start ? [{ id: p.id, start, home: p.pose, side: add(p.pose.pos, scale(level.boards[p.board].entry, APART)) }] : []
+      const { entry } = level.boards[p.board]
+      return start ? [{ id: p.id, start, home: p.pose, entry, side: add(p.pose.pos, scale(entry, APART)) }] : []
     })
+    const recoil = () => {
+      emit({ type: 'bumped' })
+      this.animate(420, (t) => {
+        if (!useGame.getState().merging) return
+        const bounce = 0.35 * Math.abs(Math.sin(t * Math.PI * 2)) * (1 - t) ** 1.5
+        for (const { id, home, entry } of moves) {
+          const view = this.views.get(id)
+          if (view) applyPose(view.root, { ...home, pos: add(home.pos, scale(entry, bounce)) })
+        }
+      }, finishMerge)
+    }
     this.animate(1700, (t) => {
       if (!useGame.getState().merging) return // 途中重置或離開關卡
       const align = Math.min(1, t / TURN)
@@ -263,7 +289,7 @@ export class Renderer {
           rot: start.rot + wrapAngle(home.rot - start.rot) * settle,
         })
       }
-    }, finishMerge)
+    }, jammed ? recoil : finishMerge)
   }
 
   private dropOffcut(region: Region, board: number) {

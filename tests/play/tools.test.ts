@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { flattenLoop, type Arc } from '../../src/geometry/primitives'
-import { area, edges, intersection, makeRegion, offset, union } from '../../src/geometry/region'
-import { add, cross, dist, lerp, norm, sub, toWorld, vec, type Vec } from '../../src/geometry/vec'
-import { pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
-import { beginCut, clearDrawing, confirmCut, finishMerge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
+import { area, bounds, edges, intersection, makeRegion, offset, transformRegion, union, type Region } from '../../src/geometry/region'
+import { add, cross, dist, inversePose, lerp, norm, sub, toWorld, vec, type Vec } from '../../src/geometry/vec'
+import { penHandle, pointerCancel, pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
+import { beginCut, clearDrawing, confirmCut, finishMerge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings, useGame } from '../../src/game/store'
 import { evaluate } from '../../src/game/scoring'
 import { compassTip } from '../../src/tools/compass'
 import { edgePoint } from '../../src/tools/ruler'
@@ -81,11 +81,80 @@ describe('圓規', () => {
     const offset = vec(compassTip(game().compass).x - game().compass.needle.x, compassTip(game().compass).y - game().compass.needle.y)
     setCompassMode('trace')
     const at = (t: number) => add(lerp(a, b, t), offset)
-    dragTo(compassTip(game().compass), ...[0.25, 0.3, 0.35, 0.4, 0.45, 0.5].map(at))
+    const grip = sub(penHandle(game().compass, game().view.zoom), compassTip(game().compass))
+    dragTo(add(compassTip(game().compass), grip), ...[0.25, 0.3, 0.35, 0.4, 0.45, 0.5].map((t) => add(at(t), grip)))
     const last = game().doc.bench.at(-1)!.geom
     if (last.t !== 'line') throw new Error('應為直線')
     expect(Math.min(dist(last.a, at(0.2)), dist(last.b, at(0.2)))).toBeLessThan(1e-6)
     expect(Math.min(dist(last.a, at(0.5)), dist(last.b, at(0.5)))).toBeLessThan(1e-6)
+  })
+})
+
+describe('碰什麼就操作什麼', () => {
+  it('不選鉛筆也能沿尺邊畫線，點一下線就成為裁切線', () => {
+    alignRuler(onBoard(-3, 0), onBoard(3, 0))
+    selectTool('hand')
+    const [a, b] = [1, 5].map((t) => edgePoint(game().ruler, t))
+    const { ruler } = game()
+    dragTo(a, lerp(a, b, 0.5), b)
+    expect(game().ruler, '拖尺邊不會移動直尺').toEqual(ruler)
+    expect(board().strokes).toMatchObject([{ kind: 'aux', geom: { t: 'line' } }])
+    click(lerp(a, b, 0.5))
+    expect(board().strokes.some((s) => s.kind === 'cut')).toBe(true)
+    click(lerp(a, b, 0.5))
+    expect(board().strokes.some((s) => s.kind === 'cut')).toBe(false)
+  })
+
+  it('使用直尺或圓規時，可以直接拖動木條', () => {
+    moveRulerTo(vec(0, 30))
+    moveCompass(vec(0, 60))
+    const { pos } = board().pose
+    const grab = onBoard(0, 0)
+    dragTo(grab, add(grab, vec(1, 7)))
+    const moved = game().doc.pieces.find((p) => p.board === 0)!
+    expect(dist(moved.pose.pos, add(pos, vec(1, 7)))).toBeLessThan(0.1)
+    expect(game().tool).toBe('hand')
+  })
+
+  it('握著鉛筆也能挪動直尺，且不會放下鉛筆', () => {
+    moveRulerTo(vec(0, 30))
+    selectTool('pencil')
+    const { pos } = game().ruler
+    const grab = toWorld(game().ruler, vec(7, 1.2))
+    dragTo(grab, add(grab, vec(2, 3)))
+    expect(dist(game().ruler.pos, add(pos, vec(2, 3)))).toBeLessThan(0.1)
+    expect(game().tool).toBe('pencil')
+  })
+
+  it('手指輕點時的晃動不會移動木條；第二指落下會還原工具', () => {
+    const before = game().doc
+    const p = onBoard(0, 0)
+    const px = 1 / game().view.zoom
+    moveRulerTo(vec(0, 30))
+    moveCompass(vec(0, 60))
+    pointerDown(p, { shift: false, touch: true })
+    pointerMove(add(p, vec(6 * px, 0)), vec(6, 0), { shift: false, touch: true })
+    pointerUp(add(p, vec(6 * px, 0)))
+    expect(game().doc).toBe(before)
+    const { ruler } = game()
+    const grab = toWorld(ruler, vec(7, 1.2))
+    pointerDown(grab, { shift: false, touch: true })
+    pointerMove(add(grab, vec(3, 3)), vec(0, 0), { shift: false, touch: true })
+    expect(game().lens, '觸控時顯示放大鏡').not.toBeNull()
+    pointerCancel()
+    expect(game().ruler).toEqual(ruler)
+    expect(game().lens).toBeNull()
+  })
+
+  it('直式畫面把木條排在放樣圖下方，轉回橫式即恢復；題目不變', () => {
+    const wide = game().level
+    setViewport(390, 600)
+    const tall = game().level
+    const bottom = bounds(tall.target.flat()).max.y
+    tall.boards.forEach((b) => expect(bounds(transformRegion(b.region, b.pose).flat()).min.y).toBeGreaterThan(bottom))
+    expect(tall.zones).toEqual(wide.zones)
+    setViewport(1280, 640)
+    expect(game().level).toEqual(wide)
   })
 })
 
@@ -118,13 +187,12 @@ describe('裁切', () => {
     expect(game().toast).not.toBeNull()
   })
 
-  it('指定裁切只選取相鄰交點之間的線段，再點一次取消', () => {
+  it('點線只指定相鄰交點之間的線段，再點一次取消', () => {
     openCompass(onBoard(0, 0), onBoard(1.2, 0))
     sweep(7)
     alignRuler(onBoard(-3, 0), onBoard(3, 0))
     ruleLine(onBoard(-3, 0), onBoard(3, 0), 'aux')
-    selectTool('pencil')
-    setPencilMode('assign')
+    selectTool('hand')
     click(onBoard(0, 1.2))
     const cut = board().strokes.at(-1)!
     expect(cut.kind).toBe('cut')
@@ -187,6 +255,82 @@ describe('牆角管線', () => {
     expect(evaluate(level, level.zones).seam).toBeLessThan(0.01)
     const filled = level.zones.map((z, i) => ({ board: z.board, region: i ? z.region : union(z.region, hole) }))
     expect(evaluate(level, filled).grade).not.toBe('S')
+  })
+})
+
+describe('合併時的碰撞', () => {
+  /** 直接指定兩片裁切後的形狀（以放樣圖位置表示）再提交。 */
+  const join = (shape: (zone: Region, i: number) => Region) => {
+    const { level, doc } = game()
+    const pieces = doc.pieces.map((p) => ({ ...p, region: transformRegion(shape(level.zones[p.board].region, p.board), inversePose(level.boards[p.board].home)) }))
+    useGame.setState({ doc: { ...doc, pieces } })
+    submit()
+    finishMerge()
+    return game().outcome!
+  }
+  const overlap = () => {
+    const [a, b] = game().doc.pieces.map((p) => transformRegion(p.region, p.pose))
+    return offset(intersection(a, b), -0.061)
+  }
+
+  it('所有類型切得剛好時都能到位', () => {
+    for (let i = 0; i < 100; i++) {
+      startLevel(((i % 5) + 1) as 1, `fit${i}`)
+      expect(join((z) => z), game().level.code).toMatchObject({ grade: 'S', jammed: false, contact: [] })
+    }
+  })
+
+  it('多留木料會卡住：停在碰到的地方，不重疊也不穿過去', () => {
+    for (let i = 0; i < 60; i++) {
+      startLevel(((i % 5) + 1) as 1, `jam${i}`)
+      const homes = game().level.boards.map((b) => b.home)
+      const r = join((z, k) => (k ? z : offset(z, 0.3)))
+      expect(r.jammed, game().level.code).toBe(true)
+      expect(r.grade).not.toBe('S')
+      expect(area(r.contact), game().level.code).toBeGreaterThan(0)
+      expect(overlap(), game().level.code).toEqual([])
+      const moved = game().doc.pieces.map((p) => dist(p.pose.pos, homes[p.board].pos))
+      expect(Math.max(...moved)).toBeLessThan(8)
+    }
+  })
+
+  it('切太多不會卡住，只留下縫隙', () => {
+    for (let i = 0; i < 20; i++) {
+      startLevel(1, `loose${i}`)
+      const r = join((z, k) => (k ? z : offset(z, -0.2)))
+      expect(r).toMatchObject({ jammed: false, contact: [] })
+      expect(area(r.gap)).toBeGreaterThan(0.5)
+    }
+  })
+
+  it('沒有挖出管線的位置會被管線擋住', () => {
+    for (let i = 0; game().level.type !== 'K'; i++) startLevel(2, `pipe${i}`)
+    const hole = makeRegion(flattenLoop([game().level.pipe!]))
+    const half = (z: Region) => intersection(union(z, hole), offset(z, 0.5))
+    const r = join((z, k) => (k ? z : half(z)))
+    expect(r.jammed).toBe(true)
+    const piece = game().doc.pieces.find((p) => p.board === 0)!
+    expect(offset(intersection(transformRegion(piece.region, piece.pose), hole), -0.061)).toEqual([])
+  })
+})
+
+describe('縫隙標示', () => {
+  const nudged = (d: number) => {
+    const { level } = game()
+    return evaluate(level, level.zones.map((z, i) => ({ board: z.board, region: i ? transformRegion(z.region, { pos: vec(d, 0), rot: 0 }) : z.region })))
+  }
+
+  it('捨入誤差造成的細縫不標示', () => {
+    for (let i = 0; i < 20; i++) {
+      startLevel(1, `hair${i}`)
+      expect(nudged(2e-5)).toMatchObject({ grade: 'S', gap: [] })
+    }
+  })
+
+  it('真正的缺口仍完整標示', () => {
+    const r = nudged(0.2)
+    expect(r.gapArea).toBeGreaterThan(0.3)
+    expect(area(r.gap)).toBeCloseTo(r.gapArea, 1)
   })
 })
 

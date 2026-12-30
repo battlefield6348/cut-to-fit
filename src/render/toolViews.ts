@@ -53,7 +53,7 @@ function leg(g: Graphics, from: Vec, to: Vec, tipColor: number) {
   poly([at(L - 0.8, -0.1), at(L, 0), at(L - 0.8, 0.1)]).fill(tipColor).stroke({ width: 1, color: OUTLINE })
 }
 
-export function drawCompass(g: Graphics, c: Compass, active: boolean, showRim: boolean, zoom: number) {
+export function drawCompass(g: Graphics, c: Compass, pen: Vec, active: boolean, showRim: boolean, zoom: number) {
   g.clear()
   const [head, tip] = [compassHead(c), compassTip(c)]
   const unit = U / zoom
@@ -85,10 +85,15 @@ export function drawCompass(g: Graphics, c: Compass, active: boolean, showRim: b
   g.moveTo(px(head.x), px(head.y)).lineTo(px(knob.x), px(knob.y)).stroke({ width: 15, color: 0x55585a, cap: 'round' })
   g.circle(px(head.x), px(head.y), 26).fill(0x6f7375).stroke({ width: 2, color: OUTLINE })
   g.circle(px(head.x), px(head.y), 11).fill(BRASS).stroke({ width: 1.5, color: OUTLINE })
-  if (!active) return
+  // 三個把手：綠＝移動針腳，紅＝調整開口，琥珀＝畫弧
+  const alpha = active ? 1 : 0.6
+  const [x, y] = [px(pen.x), px(pen.y)]
+  g.moveTo(px(tip.x), px(tip.y)).lineTo(x, y).stroke({ width: 1.5 * unit, color: 0xa06a10, alpha: 0.6 * alpha })
+  g.circle(x, y, 13 * unit).fill({ color: 0xffd67e, alpha }).stroke({ width: 2 * unit, color: 0x8a5a0c, alpha })
+  arcFrom(g, x - 5 * unit, y + 5 * unit, 9 * unit, -Math.PI / 2 - 0.2, 0.2).stroke({ width: 2.2 * unit, color: 0x6b4408, alpha })
   const ring = 9 * unit
-  g.circle(px(c.needle.x), px(c.needle.y), ring).stroke({ width: 1.5 * unit, color: 0x46705a, alpha: 0.9 })
-  g.circle(px(tip.x), px(tip.y), ring).stroke({ width: 1.5 * unit, color: 0xb23a24, alpha: 0.9 })
+  g.circle(px(c.needle.x), px(c.needle.y), ring).stroke({ width: 1.5 * unit, color: 0x46705a, alpha })
+  g.circle(px(tip.x), px(tip.y), ring).stroke({ width: 1.5 * unit, color: 0xb23a24, alpha })
 }
 
 /** 鉛筆尖位於原點。 */

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
-import { fitView, parkedTools, worldBox } from '../src/game/store'
+import { expect, test, type CDPSession, type Page } from '@playwright/test'
+import { penHandle } from '../src/game/controller'
+import { arrangeFor, fitView, parkedTools, worldBox } from '../src/game/store'
 import { pointAt } from '../src/geometry/primitives'
 import { boundaryDistance, bounds, contains, corners, edges, transformRegion } from '../src/geometry/region'
 import { add, angleOf, dist, lerp, polar, sub, toLocal, toWorld, vec, wrapAngle, type Vec } from '../src/geometry/vec'
@@ -12,27 +13,32 @@ const workbenchReady = (page: Page) => page.locator('.workbench[data-ready]').wa
 
 /** 以世界座標驅動真實滑鼠；工具位置由測試自行推算，不讀取遊戲內部狀態。 */
 class Player {
-  private constructor(private page: Page, private toScreen: (p: Vec) => Vec, private ruler: Ruler, private compass: Compass) {}
+  private constructor(private page: Page, private toScreen: (p: Vec) => Vec, private zoom: number, private ruler: Ruler, private compass: Compass, private touch: CDPSession | null) {}
 
-  static async open(page: Page, seed: string) {
+  static async open(page: Page, seed: string, phone = false) {
     page.on('pageerror', (e) => { throw e })
-    await page.setViewportSize({ width: 1800, height: 1060 })
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1800, height: 1060 })
     await page.addInitScript(() => localStorage.setItem('craftometry', JSON.stringify({ seenHelp: true, settings: { sound: false } })))
     await page.goto(`/?seed=1-${seed}`)
     await workbenchReady(page)
     const box = (await page.locator('.workbench canvas').boundingBox())!
-    const level = generateLevel({ difficulty: 1, seed })
-    const fitted = fitView(level, { w: box.width, h: box.height })
-    // 以畫面中央縮小視野，讓直尺朝任何方向時兩端把手都在畫布內
+    const viewport = { w: box.width, h: box.height }
+    const level = arrangeFor(generateLevel({ difficulty: 1, seed }), viewport)
+    const fitted = fitView(level, viewport)
+    // 滑鼠測試以畫面中央縮小視野，讓直尺朝任何方向時兩端把手都在畫布內；手機維持預設視野
+    const wheel = phone ? 0 : 450
     const mid = { x: Math.round(box.width / 2), y: Math.round(box.height / 2) }
     await page.mouse.move(box.x + mid.x, box.y + mid.y)
-    await page.mouse.wheel(0, 450)
-    const zoom = fitted.zoom * Math.exp(-450 * 0.0015)
+    if (wheel) await page.mouse.wheel(0, wheel)
+    const zoom = fitted.zoom * Math.exp(-wheel * 0.0015)
     const view = { zoom, x: fitted.x + mid.x / fitted.zoom - mid.x / zoom, y: fitted.y + mid.y / fitted.zoom - mid.y / zoom }
     const toScreen = (p: Vec) => vec(box.x + (p.x - view.x) * view.zoom, box.y + (p.y - view.y) * view.zoom)
     const { ruler, compass } = parkedTools(level)
-    return { level, player: new Player(page, toScreen, ruler, compass) }
+    return { level, player: new Player(page, toScreen, zoom, ruler, compass, phone ? await page.context().newCDPSession(page) : null) }
   }
+
+  /** 下一次觸控拖曳放開前要存的截圖。 */
+  snapshot: string | null = null
 
   /** 直接觸發按鈕，不等動畫穩定；作圖動輒上百次切換工具。 */
   pick = (name: string) => this.page.getByRole('button', { name, exact: true }).dispatchEvent('click')
@@ -43,6 +49,19 @@ class Player {
     const at = this.toScreen(from)
     const onCanvas = await this.page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at)
     expect(onCanvas, `起點 ${JSON.stringify(at)} 應在畫布上`).toBe('CANVAS')
+    if (this.touch) {
+      const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: Vec) =>
+        this.touch!.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [this.toScreen(p)] : [] })
+      await send('touchStart', from)
+      let last = from
+      for (const p of path) {
+        for (const k of [0.5, 1]) await send('touchMove', lerp(last, p, k))
+        last = p
+      }
+      if (this.snapshot) await this.page.screenshot({ path: this.snapshot })
+      this.snapshot = null
+      return void await send('touchEnd')
+    }
     await go(from)
     await mouse.down()
     for (const p of path) await go(p, 2)
@@ -70,17 +89,16 @@ class Player {
 
   async carry(from: Vec, to: Vec, origin: Vec): Promise<Vec> {
     await this.pick('圓規')
-    await this.pick('開口')
     await this.drag(this.compass.needle, from)
     this.compass = { ...this.compass, needle: from }
     await this.drag(compassTip(this.compass), to)
     this.compass = { needle: from, angle: angleOf(sub(to, from)), r: dist(from, to) }
     await this.drag(from, origin)
     this.compass = { ...this.compass, needle: origin }
-    await this.pick('畫弧')
     const tip = compassTip(this.compass)
     const end = this.compass.angle + 0.6 / this.compass.r
-    await this.drag(tip, add(origin, polar(end, this.compass.r)))
+    const pen = penHandle(this.compass, this.zoom)
+    await this.drag(pen, add(origin, polar(end, dist(pen, origin))))
     this.compass = { ...this.compass, angle: end }
     return tip
   }
@@ -104,7 +122,6 @@ class Player {
     await this.drag(grab, add(grab, sub(rulerTo, this.ruler.pos)))
     this.ruler = { ...this.ruler, pos: rulerTo }
     await this.pick('圓規')
-    await this.pick('開口')
     const head = compassHead(this.compass)
     await this.drag(head, add(head, sub(compassTo, this.compass.needle)))
     this.compass = { ...this.compass, needle: compassTo }
@@ -119,15 +136,17 @@ function shiftTo(level: Level, i: number): Vec {
   return add(pose.pos, toWorld(frame, sub(bounds(region.flat()).max, need.max)))
 }
 
-for (const [name, type, corner] of [['榫接', 'A', undefined], ['外牆角斜接', 'I', 'outer'], ['內牆角斜接', 'I', 'inner']] as const) {
-  const shot = (step: string) => ({ path: `test-results/${type}${corner ? `-${corner}` : ''}-${step}.png` })
-  test(`${name}：以滑鼠切好左右兩片、合併並提交，取得 S`, async ({ page }) => {
+for (const [name, type, corner, phone] of [['榫接', 'A', undefined, false], ['外牆角斜接', 'I', 'outer', false], ['內牆角斜接', 'I', 'inner', false], ['手機觸控牆角斜接', 'I', 'inner', true]] as const) {
+  test.describe(name, () => {
+  test.use({ hasTouch: phone })
+  const shot = (step: string) => ({ path: `test-results/${type}${corner ? `-${corner}` : ''}${phone ? '-phone' : ''}-${step}.png` })
+  test(`${name}：切好左右兩片、合併並提交，取得 S`, async ({ page }) => {
     test.setTimeout(120_000) // 沒有 GPU 時，每個滑鼠事件都要等軟體繪圖
     const seed = Array.from({ length: 50 }, (_, i) => `E2E${i}`).find((s) => {
       const found = generateLevel({ difficulty: 1, seed: s })
       return found.type === type && found.corner === corner
     })!
-    const { level, player } = await Player.open(page, seed)
+    const { level, player } = await Player.open(page, seed, phone)
     await page.screenshot(shot('start'))
     const start = pointAt(level.joint[0], 0)
     const inside: Vec[] = []
@@ -144,6 +163,7 @@ for (const [name, type, corner] of [['榫接', 'A', undefined], ['外牆角斜�
         const [a, b] = [pointAt(c, 0), pointAt(c, 1)]
         const to = await player.carry(a, b, from)
         // 榫口木條的側邊本來就是接合面，不必下刀
+        if (phone) player.snapshot = shot('lens').path
         if (boundaryDistance(rim, lerp(from, to, 0.5)) > 1e-3) await player.cutLine(from, to)
         from = to
       }
@@ -164,7 +184,6 @@ for (const [name, type, corner] of [['榫接', 'A', undefined], ['外牆角斜�
     if (type === 'A') {
       const box = worldBox(level)
       await player.clearTools(vec(-7, box.max.y - 1), vec(9, box.max.y))
-      await player.pick('移動')
       for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)), add(inside[i], vec(0.1, 0.08)))
     }
     await player.pick('提交')
@@ -177,6 +196,7 @@ for (const [name, type, corner] of [['榫接', 'A', undefined], ['外牆角斜�
     await page.screenshot(shot('result'))
     await player.pick('下一關')
     await expect(page.locator('.result')).toHaveCount(0)
+  })
   })
 }
 

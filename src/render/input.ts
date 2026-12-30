@@ -27,7 +27,7 @@ export function attachInput(canvas: HTMLCanvasElement, renderer: Renderer): () =
       pointerCancel()
       gesture = true
     } else if (e.button === 1 || e.button === 2 || spaceHeld) panning = true
-    else if (!gesture) pointerDown(toWorld(screen(e)), { shift: e.shiftKey })
+    else if (!gesture) pointerDown(toWorld(screen(e)), { shift: e.shiftKey, touch: e.pointerType === 'touch' })
   }
 
   const move = (e: PointerEvent) => {

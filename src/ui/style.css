@@ -73,6 +73,7 @@ button.plain { background: none; border: none; }
 
 .workbench { position: relative; overflow: hidden; min-height: 0; }
 .workbench canvas { position: absolute; inset: 0; touch-action: none; display: block; user-select: none; }
+.loupe { position: absolute; left: 0; top: 0; width: 124px; height: 124px; border-radius: 50%; border: 3px solid var(--walnut); box-shadow: 0 6px 18px #2a1c0e66; pointer-events: none; visibility: hidden; }
 .fatal { padding: 40px; text-align: center; }
 
 .dock { background: linear-gradient(var(--walnut), var(--walnut-dark)); border-top: 2px solid #c8a878; padding-bottom: env(safe-area-inset-bottom); }
@@ -133,7 +134,7 @@ button.plain { background: none; border: none; }
 .legend { clear: both; display: flex; align-items: center; gap: 6px; font-size: 13px; padding-top: 8px; }
 .legend i { width: 14px; height: 14px; border-radius: 3px; }
 .legend .gap { background: #d1382a; }
-.legend .excess { background: #2f6fb3; margin-left: 10px; }
+.legend .contact { background: #f0a020; margin-left: 10px; }
 dl { margin: 8px 0 14px; }
 dl div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
 dd { font-variant-numeric: tabular-nums; }
@@ -195,8 +196,10 @@ kbd { background: #ecdcbd; border: 1px solid #cdb385; border-radius: 5px; paddin
   .toolbar { gap: 4px; padding: 6px; }
   .divider { display: none; }
   .tool { min-width: 0; flex: 1; flex-direction: column; gap: 0; padding: 4px 2px; font-size: 12px; }
-  .toolbar .square { width: 34px; }
-  .context p { font-size: 13px; text-align: center; }
+  .toolbar .square { width: 40px; }
+  /* 高度固定：操作途中換提示時，工作區大小不能跟著變 */
+  .context { height: 82px; align-content: center; }
+  .context p { width: 100%; font-size: 13px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .context button { padding-inline: 10px; font-size: 14px; }
   .result { right: 8px; left: 8px; top: auto; bottom: 84px; width: auto; max-height: 55%; }
 }

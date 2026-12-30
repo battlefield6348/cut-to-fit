@@ -1,25 +1,32 @@
 import { create } from 'zustand'
 import type { Geom } from '../geometry/primitives'
-import { area, bounds, contains, intersection, transformRegion, type Box, type Region } from '../geometry/region'
+import { bounds, contains, transformRegion, type Box, type Region } from '../geometry/region'
 import { toLocal, vec, type Pose, type Vec } from '../geometry/vec'
 import { generateLevel, parseCode, randomSeed } from '../level/generator'
 import type { Difficulty, Level } from '../level/types'
 import type { Compass } from '../tools/compass'
 import { applyCut, computeFaces, type Face } from '../tools/cutting'
-import { clearStrokes, type Doc, type Piece } from '../tools/drawing'
+import { clearStrokes, type Doc } from '../tools/drawing'
 import { RULER_LENGTH, RULER_WIDTH, type Ruler } from '../tools/ruler'
 import { emit } from './events'
+import { joinPieces } from './joining'
 import { evaluate, type Grade, type Score } from './scoring'
 import { loadSaved, persist, type Best, type Saved, type Settings } from './storage'
 
 export type Tool = 'hand' | 'ruler' | 'compass' | 'pencil'
-export type PencilMode = 'aux' | 'cut' | 'assign' | 'erase'
-export type CompassMode = 'open' | 'arc' | 'trace'
+export type PencilMode = 'aux' | 'cut' | 'erase'
+export type CompassMode = 'arc' | 'trace'
 
 /** 畫面左上角對應的世界座標與每公分像素數。 */
 export interface View { x: number; y: number; zoom: number }
 
-export interface Outcome extends Score { seconds: number; record: boolean }
+export interface Outcome extends Score {
+  seconds: number
+  record: boolean
+  /** 沒有到位就卡住。 */
+  jammed: boolean
+  contact: Region
+}
 
 export interface GameState {
   screen: 'menu' | 'play'
@@ -39,11 +46,15 @@ export interface GameState {
   preview: Geom[]
   /** 目前吸附到的位置，僅供提示。 */
   snapMark: Vec | null
+  /** 觸控時手指底下正在操作的位置，以放大鏡顯示。 */
+  lens: Vec | null
   selected: number | null
   faces: Face[] | null
   outcome: Outcome | null
   /** 合併動畫播放中，暫停所有操作。 */
   merging: boolean
+  /** 合併時卡住的情形。 */
+  jam: { jammed: boolean; contact: Region }
   /** 提交前的作業內容，供「繼續修改」還原。 */
   beforeSubmit: Doc | null
   startedAt: number
@@ -62,17 +73,20 @@ const freshDoc = (level: Level): Doc => ({
 })
 
 const TOOL_SHELF = 0.8
+/** 直式畫面較窄，圓規放在直尺下緣再往下一些，把手才不會壓在尺上。 */
+const COMPASS_DROP = 1.7
+const isStacked = (level: Level) => level.boards[0].pose.pos.y > bounds(level.target.flat()).max.y
 
 /** 放樣圖、木條與工具初始擺放的整體範圍。 */
 export function worldBox(level: Level): Box {
   const boards = level.boards.flatMap((b) => transformRegion(b.region, b.pose).flat())
   const box = bounds([...level.target.flat(), ...level.walls.flat(2), ...boards])
-  return { min: box.min, max: vec(box.max.x, box.max.y + TOOL_SHELF + RULER_WIDTH) }
+  return { min: box.min, max: vec(box.max.x, box.max.y + TOOL_SHELF + RULER_WIDTH + (isStacked(level) ? COMPASS_DROP : 0)) }
 }
 
 export function parkedTools(level: Level): { ruler: Ruler; compass: Compass } {
   const box = worldBox(level)
-  const shelf = box.max.y - RULER_WIDTH
+  const shelf = box.max.y - RULER_WIDTH - (isStacked(level) ? COMPASS_DROP : 0)
   return {
     ruler: { pos: vec(Math.min(0, box.max.x - RULER_LENGTH), shelf), rot: 0, pin: null },
     compass: { needle: vec(box.min.x + 3, box.max.y), angle: 0, r: 3 },
@@ -86,11 +100,29 @@ export function fitView(level: Level, { w, h }: { w: number; h: number }): View 
   return { zoom, x: (min.x + max.x) / 2 - w / 2 / zoom, y: (min.y + max.y) / 2 - h / 2 / zoom }
 }
 
-function levelState(level: Level, viewport: GameState['viewport']) {
+const isPortrait = ({ w, h }: GameState['viewport']) => h > w * 1.1
+
+/** 直式畫面把兩片木條移到放樣圖下方並排，整體變窄，物件才能放大。只改初始擺放，不影響題目。 */
+export function arrangeFor(level: Level, viewport: GameState['viewport']): Level {
+  if (!isPortrait(viewport)) return level
+  const GAP = 0.9
+  const top = bounds([...level.target.flat(), ...level.walls.flat(2)]).max.y + GAP
+  return {
+    ...level,
+    boards: level.boards.map((b, i) => {
+      // 木條對稱於自身中心，外接框半徑即為所需距離
+      const half = bounds(transformRegion(b.region, { pos: vec(0, 0), rot: b.pose.rot }).flat()).max
+      return { ...b, pose: { ...b.pose, pos: vec((i ? 1 : -1) * (half.x + GAP / 2), top + half.y) } }
+    }),
+  }
+}
+
+function levelState(source: Level, viewport: GameState['viewport']) {
+  const level = arrangeFor(source, viewport)
   return {
     level, doc: freshDoc(level), past: [], future: [], ...parkedTools(level),
-    tool: 'hand' as Tool, pencilMode: 'aux' as PencilMode, compassMode: 'open' as CompassMode,
-    preview: [], snapMark: null, selected: null, faces: null, outcome: null, merging: false, beforeSubmit: null, startedAt: Date.now(), view: fitView(level, viewport),
+    tool: 'hand' as Tool, pencilMode: 'aux' as PencilMode, compassMode: 'arc' as CompassMode,
+    preview: [], snapMark: null, lens: null, selected: null, faces: null, outcome: null, merging: false, jam: { jammed: false, contact: [] }, beforeSubmit: null, startedAt: Date.now(), view: fitView(level, viewport),
   }
 }
 
@@ -141,7 +173,13 @@ export function nextLevel() {
   else startLevel(level.difficulty)
 }
 
-export const resetLevel = () => set(levelState(get().level, get().viewport))
+/** 由種子碼重新產生，才能依目前畫面方向重新擺放。 */
+const relayout = (viewport: GameState['viewport']) => {
+  const { difficulty, seed } = parseCode(get().level.code, 1)!
+  return levelState(generateLevel({ difficulty, seed }), viewport)
+}
+
+export const resetLevel = () => set(relayout(get().viewport))
 export const openMenu = () => set({ screen: 'menu', merging: false })
 
 // ── 作業內容與復原 ─────────────────────────
@@ -197,8 +235,11 @@ export const markHelpSeen = () => save({ seenHelp: true })
 
 /** 玩家尚未調整視野時重新置入全景；否則保持原本的中心與縮放。 */
 export function setViewport(w: number, h: number) {
-  const { level, view, viewport: old } = get()
+  const { level, view, viewport: old, past, future, doc } = get()
   if (w <= 0 || h <= 0 || (w === old.w && h === old.h)) return
+  // 還沒動手前轉向，連同木條一起重新擺放
+  const pristine = !past.length && !future.length && doc.pieces.every((p, i) => p.pose === level.boards[i].pose && p.region === level.boards[i].region)
+  if (pristine && isPortrait(old) !== isPortrait({ w, h })) return set({ ...relayout({ w, h }), viewport: { w, h } })
   const untouched = Object.entries(fitView(level, old)).every(([k, v]) => view[k as keyof View] === v)
   const kept = { ...view, x: view.x + (old.w - w) / 2 / view.zoom, y: view.y + (old.h - h) / 2 / view.zoom }
   set({ viewport: { w, h }, view: untouched ? fitView(level, { w, h }) : kept })
@@ -223,7 +264,7 @@ export function panBy(dx: number, dy: number) {
 export function beginCut() {
   const { doc } = get()
   if (!doc.pieces.some((p) => p.strokes.some((s) => s.kind === 'cut'))) {
-    toast('材料上還沒有裁切線。用鉛筆的「指定裁切」點選要裁切的線。')
+    toast('材料上還沒有裁切線。點一下畫好的線，就會設為裁切線。')
     return
   }
   const faces = doc.pieces.flatMap(computeFaces)
@@ -264,20 +305,7 @@ const bothCut = (level: Level, doc: Doc) => level.boards.every((b, i) => {
   return mine.length > 0 && mine.every((p) => p.region !== b.region)
 })
 
-/**
- * 合併後的擺放。木條轉半圈外形相同，玩家可能從另一端下刀；
- * 也可能已自行擺好。三者取最符合放樣圖的一種。
- */
-function joinedPieces(level: Level, doc: Doc): Piece[] {
-  return level.boards.flatMap(({ home }, board) => {
-    const mine = doc.pieces.filter((p) => p.board === board)
-    const options = [home, { ...home, rot: home.rot + Math.PI }].map((pose) => mine.map((p) => ({ ...p, pose })))
-    const matched = (ps: Piece[]) => ps.reduce((s, p) => s + area(intersection(level.zones[board].region, transformRegion(p.region, p.pose))), 0)
-    return [...options, mine].reduce((a, b) => (matched(b) > matched(a) + 1e-3 ? b : a))
-  })
-}
-
-/** 提交：兩片先滑到一起，渲染層播完動畫後呼叫 finishMerge 評分。 */
+/** 提交：兩片先滑到一起或互相卡住，渲染層播完動畫後呼叫 finishMerge 評分。 */
 export function submit() {
   const { level, doc, merging, faces, outcome } = get()
   if (merging || faces || outcome) return
@@ -286,11 +314,12 @@ export function submit() {
     return
   }
   const from = new Map(doc.pieces.map((p) => [p.id, p.pose]))
+  const { pieces, jammed, contact } = joinPieces(level, doc)
   set({
-    doc: { ...doc, pieces: joinedPieces(level, doc) }, beforeSubmit: doc, merging: true,
+    doc: { ...doc, pieces }, jam: { jammed, contact }, beforeSubmit: doc, merging: true,
     tool: 'hand', selected: null, preview: [], snapMark: null, view: fitView(level, get().viewport),
   })
-  emit({ type: 'merging', from })
+  emit({ type: 'merging', from, jammed })
 }
 
 export function finishMerge() {
@@ -304,12 +333,12 @@ const RANK: Record<Grade, number> = { S: 4, A: 3, B: 2, C: 1, D: 0 }
 const isBetter = (a: Best, b?: Best) => !b || RANK[a.grade] > RANK[b.grade] || (a.grade === b.grade && a.fit > b.fit)
 
 function score() {
-  const { level, doc, startedAt, saved: s, endless, round } = get()
+  const { level, doc, jam, startedAt, saved: s, endless, round } = get()
   const result = evaluate(level, doc.pieces.map((p) => ({ board: p.board, region: transformRegion(p.region, p.pose) })))
   const seconds = Math.round((Date.now() - startedAt) / 1000)
   const best: Best = { fit: result.fit, grade: result.grade, seconds, draws: doc.draws, cuts: doc.cuts, waste: result.waste }
   const record = result.installed && isBetter(best, s.best[level.code])
-  set({ outcome: { ...result, seconds, record }, selected: null, preview: [], snapMark: null })
+  set({ outcome: { ...result, ...jam, seconds, record }, selected: null, preview: [], snapMark: null })
   save({
     ...(record ? { best: { ...s.best, [level.code]: best } } : {}),
     ...(endless && result.grade !== 'D' ? { endlessBest: Math.max(s.endlessBest, round) } : {}),
