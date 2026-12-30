@@ -4,7 +4,7 @@ import { pointAt, transform, type Arc, type Curve } from '../../src/geometry/pri
 import { boundaryDistance, bounds, contains, corners, edges, transformRegion } from '../../src/geometry/region'
 import { add, angleOf, dist, lerp, polar, sub, toLocal, toWorld, vec, wrapAngle, type Vec } from '../../src/geometry/vec'
 import { drawFullCircle, pointerDown, pointerMove, pointerUp, rotateHandle } from '../../src/game/controller'
-import { beginCut, canMerge, confirmCut, finishMerge, merge, selectTool, setCompassMode, setPencilMode, setViewport, submit, toggleFace, useGame, zoomAt } from '../../src/game/store'
+import { beginCut, confirmCut, finishMerge, selectTool, setCompassMode, setPencilMode, setViewport, submit, toggleFace, useGame, zoomAt } from '../../src/game/store'
 import type { Zone } from '../../src/level/types'
 import { compassTip } from '../../src/tools/compass'
 import { pickStroke } from '../../src/tools/drawing'
@@ -224,17 +224,12 @@ function insidePoint({ region }: Zone): Vec {
   return best
 }
 
-/** by：自行拖到中間後提交，或按「合併」。 */
+/** by：先自行拖到中間，或切完直接提交。 */
 export function solve(by: 'drag' | 'merge' = 'drag') {
   zoomIn()
   game().level.zones.forEach(buildZone)
-  if (by === 'drag') {
-    game().level.zones.forEach(dragHome)
-    submit()
-  } else {
-    expect(canMerge(game())).toBe(true)
-    merge()
-    finishMerge()
-  }
+  if (by === 'drag') game().level.zones.forEach(dragHome)
+  submit()
+  finishMerge()
   return game().outcome!
 }

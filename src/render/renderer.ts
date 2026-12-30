@@ -4,7 +4,7 @@ import { onGameEvent, type GameEvent } from '../game/events'
 import { finishMerge, useGame, type GameState } from '../game/store'
 import { flatten } from '../geometry/primitives'
 import { bounds, makeRegion, transformRegion, type Region } from '../geometry/region'
-import { add, lerp, vec, wrapAngle, type Pose, type Vec } from '../geometry/vec'
+import { add, lerp, scale, vec, wrapAngle, type Pose, type Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
 import { arcFrom, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
@@ -236,16 +236,16 @@ export class Renderer {
     })
   }
 
-  /** 左片從左、右片從右：先退到兩側並轉正，再滑向中間咬合。 */
+  /** 先退到滑入方向的外側並轉正，再滑向中間咬合；牆角關卡全程貼著牆面。 */
   private mergePieces(from: Map<number, Pose>) {
-    const { doc } = useGame.getState()
-    const APART = 6
+    const { doc, level } = useGame.getState()
+    const APART = 4
     const TURN = 0.4
     const moves = doc.pieces.flatMap((p) => {
       const start = from.get(p.id)
-      return start ? [{ id: p.id, start, home: p.pose, side: add(p.pose.pos, vec(p.board ? APART : -APART, 0)) }] : []
+      return start ? [{ id: p.id, start, home: p.pose, side: add(p.pose.pos, scale(level.boards[p.board].entry, APART)) }] : []
     })
-    this.animate(1500, (t) => {
+    this.animate(1700, (t) => {
       if (!useGame.getState().merging) return // 途中重置或離開關卡
       const align = Math.min(1, t / TURN)
       const settle = align * align * (3 - 2 * align)

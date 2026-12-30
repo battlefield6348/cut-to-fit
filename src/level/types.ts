@@ -29,6 +29,8 @@ export interface Board {
   pose: Pose
   /** 合併時的擺放：遠端與長邊對齊放樣圖。裁切不改變局部座標，切完仍適用。 */
   home: Pose
+  /** 合併時由哪個方向滑入（單位向量）；牆角關卡為沿牆遠離牆角的方向。 */
+  entry: Vec
 }
 
 export interface Level {

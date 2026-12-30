@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Arc } from '../../src/geometry/primitives'
-import { area } from '../../src/geometry/region'
-import { add, dist, lerp, toWorld, vec, type Vec } from '../../src/geometry/vec'
+import { area, edges } from '../../src/geometry/region'
+import { add, cross, dist, lerp, norm, sub, toWorld, vec, type Vec } from '../../src/geometry/vec'
 import { pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
-import { beginCut, clearDrawing, confirmCut, finishMerge, merge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
+import { beginCut, clearDrawing, confirmCut, finishMerge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
 import { compassTip } from '../../src/tools/compass'
 import { edgePoint } from '../../src/tools/ruler'
 import { alignRuler, click, dragTo, game, moveCompass, moveRulerTo, openCompass, ruleLine, solve, sweep, zoomIn } from './artisan'
@@ -133,22 +133,40 @@ describe('裁切', () => {
   })
 })
 
-describe('合併', () => {
-  it('兩片都切過才能合併；合併期間鎖定操作，復原可回到合併前', () => {
-    merge()
-    expect(game().merging, '尚未裁切').toBe(false)
+describe('提交與合併', () => {
+  it('尚未切完不能提交', () => {
+    submit()
+    expect(game()).toMatchObject({ merging: false, outcome: null })
+    expect(game().toast!.text).toContain('裁切')
+  })
+
+  it('提交後先合併才評分；期間鎖定操作，繼續修改回到提交前', () => {
     solve('merge')
     expect(game().outcome!.grade).toBe('S')
     resumeWork()
-    undo()
     const before = game().doc
-    merge()
+    submit()
+    expect(game()).toMatchObject({ merging: true, outcome: null })
     undo()
     expect(game().merging).toBe(true)
-    expect(game().doc).not.toBe(before)
+    finishMerge()
+    expect(game().outcome).not.toBeNull()
+    resumeWork()
+    expect(game().doc).toBe(before)
+    submit()
     resetLevel()
     finishMerge()
     expect(game().outcome, '重置後不應再評分').toBeNull()
+  })
+
+  it('牆角關卡的兩片沿各自的牆面滑入', () => {
+    for (let i = 0; game().level.type !== 'I'; i++) startLevel(1, `wall${i}`)
+    const { boards, walls } = game().level
+    boards.forEach(({ entry }, i) => {
+      const along = edges(walls[i]).some(({ a, b }) => Math.abs(cross(entry, norm(sub(b, a)))) < 1e-4)
+      expect(along).toBe(true)
+      expect(Math.sign(entry.x)).toBe(i ? 1 : -1)
+    })
   })
 })
 
@@ -168,11 +186,6 @@ describe('流程', () => {
     expect(board().strokes).toHaveLength(0)
     resetLevel()
     expect(game().past).toHaveLength(0)
-  })
-
-  it('未安裝材料即提交為 D，且不洩漏為紀錄', () => {
-    submit()
-    expect(game().outcome).toMatchObject({ grade: 'D', installed: false, record: false })
   })
 
   it('關閉吸附後落點不會被改變', () => {

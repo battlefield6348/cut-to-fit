@@ -156,19 +156,17 @@ for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
     for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)))
     await page.screenshot({ path: `test-results/${type}-faces.png` })
     await player.pick('確認裁切')
-    if (type === 'I') {
-      await player.pick('合併')
-      for (const ms of [600, 500]) {
-        await page.waitForTimeout(ms)
-        await page.screenshot({ path: `test-results/${type}-merging-${ms}.png` })
-      }
-    } else {
+    // 榫接先自行擺好再提交；牆角切完直接提交
+    if (type === 'A') {
       const box = worldBox(level)
       await player.clearTools(vec(-7, box.max.y - 1), vec(9, box.max.y))
       await player.pick('移動')
       for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)), add(inside[i], vec(0.1, 0.08)))
-      await page.screenshot({ path: `test-results/${type}-joined.png` })
-      await player.pick('提交')
+    }
+    await player.pick('提交')
+    for (const n of [1, 2]) {
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: `test-results/${type}-merging-${n}.png` })
     }
     await expect(page.locator('.grade')).toHaveText('S')
     await page.waitForTimeout(500)
@@ -195,7 +193,7 @@ test('種子碼：輸入、網址同步與重新整理後重現', async ({ page 
   await page.screenshot({ path: 'test-results/master.png' })
 })
 
-test('手機尺寸：介面不溢出，提交空關卡得到 D', async ({ page }) => {
+test('手機尺寸：介面不溢出，未裁切不能提交', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 })
   await page.addInitScript(() => localStorage.setItem('craftometry', JSON.stringify({ seenHelp: true })))
   await page.goto('/')
@@ -206,7 +204,6 @@ test('手機尺寸：介面不溢出，提交空關卡得到 D', async ({ page }
   await page.screenshot({ path: 'test-results/mobile.png' })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '提交' }).click()
-  await expect(page.locator('.grade')).toHaveText('D')
-  await page.getByRole('button', { name: '重試' }).click()
+  await expect(page.locator('.toast')).toContainText('裁切')
   await expect(page.locator('.result')).toHaveCount(0)
 })

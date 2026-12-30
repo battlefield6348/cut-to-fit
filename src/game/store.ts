@@ -6,7 +6,7 @@ import { generateLevel, parseCode, randomSeed } from '../level/generator'
 import type { Difficulty, Level } from '../level/types'
 import type { Compass } from '../tools/compass'
 import { applyCut, computeFaces, type Face } from '../tools/cutting'
-import { clearStrokes, type Doc } from '../tools/drawing'
+import { clearStrokes, type Doc, type Piece } from '../tools/drawing'
 import { RULER_LENGTH, RULER_WIDTH, type Ruler } from '../tools/ruler'
 import { emit } from './events'
 import { evaluate, type Grade, type Score } from './scoring'
@@ -44,6 +44,8 @@ export interface GameState {
   outcome: Outcome | null
   /** 合併動畫播放中，暫停所有操作。 */
   merging: boolean
+  /** 提交前的作業內容，供「繼續修改」還原。 */
+  beforeSubmit: Doc | null
   startedAt: number
   view: View
   viewport: { w: number; h: number }
@@ -88,7 +90,7 @@ function levelState(level: Level, viewport: GameState['viewport']) {
   return {
     level, doc: freshDoc(level), past: [], future: [], ...parkedTools(level),
     tool: 'hand' as Tool, pencilMode: 'aux' as PencilMode, compassMode: 'open' as CompassMode,
-    preview: [], snapMark: null, selected: null, faces: null, outcome: null, merging: false, startedAt: Date.now(), view: fitView(level, viewport),
+    preview: [], snapMark: null, selected: null, faces: null, outcome: null, merging: false, beforeSubmit: null, startedAt: Date.now(), view: fitView(level, viewport),
   }
 }
 
@@ -257,29 +259,37 @@ export function confirmCut() {
   emit({ type: 'cut', offcuts })
 }
 
-/** 左右兩片都裁切過，才能合併。 */
-export const canMerge = ({ level, doc }: Pick<GameState, 'level' | 'doc'>) => level.boards.every((b, i) => {
+const bothCut = (level: Level, doc: Doc) => level.boards.every((b, i) => {
   const mine = doc.pieces.filter((p) => p.board === i)
   return mine.length > 0 && mine.every((p) => p.region !== b.region)
 })
 
-/** 木條轉半圈後外形相同，玩家可能從另一端下刀；取較符合放樣圖的方向。 */
-function homePose(level: Level, doc: Doc, board: number): Pose {
-  const { home } = level.boards[board]
-  const matched = (pose: Pose) => doc.pieces.filter((p) => p.board === board)
-    .reduce((s, p) => s + area(intersection(level.zones[board].region, transformRegion(p.region, pose))), 0)
-  const turned = { ...home, rot: home.rot + Math.PI }
-  return matched(turned) > matched(home) + 1e-6 ? turned : home
+/**
+ * 合併後的擺放。木條轉半圈外形相同，玩家可能從另一端下刀；
+ * 也可能已自行擺好。三者取最符合放樣圖的一種。
+ */
+function joinedPieces(level: Level, doc: Doc): Piece[] {
+  return level.boards.flatMap(({ home }, board) => {
+    const mine = doc.pieces.filter((p) => p.board === board)
+    const options = [home, { ...home, rot: home.rot + Math.PI }].map((pose) => mine.map((p) => ({ ...p, pose })))
+    const matched = (ps: Piece[]) => ps.reduce((s, p) => s + area(intersection(level.zones[board].region, transformRegion(p.region, p.pose))), 0)
+    return [...options, mine].reduce((a, b) => (matched(b) > matched(a) + 1e-3 ? b : a))
+  })
 }
 
-/** 將兩片移到放樣圖上；渲染層播完動畫後呼叫 finishMerge 評分。 */
-export function merge() {
+/** 提交：兩片先滑到一起，渲染層播完動畫後呼叫 finishMerge 評分。 */
+export function submit() {
   const { level, doc, merging, faces, outcome } = get()
-  if (merging || faces || outcome || !canMerge({ level, doc })) return
-  const homes = level.boards.map((_, i) => homePose(level, doc, i))
+  if (merging || faces || outcome) return
+  if (!bothCut(level, doc)) {
+    toast('左右兩片都要裁切過，才能提交合併。')
+    return
+  }
   const from = new Map(doc.pieces.map((p) => [p.id, p.pose]))
-  commit({ ...doc, pieces: doc.pieces.map((p) => ({ ...p, pose: homes[p.board] })) })
-  set({ merging: true, tool: 'hand', selected: null, preview: [], snapMark: null, view: fitView(level, get().viewport) })
+  set({
+    doc: { ...doc, pieces: joinedPieces(level, doc) }, beforeSubmit: doc, merging: true,
+    tool: 'hand', selected: null, preview: [], snapMark: null, view: fitView(level, get().viewport),
+  })
   emit({ type: 'merging', from })
 }
 
@@ -287,27 +297,27 @@ export function finishMerge() {
   if (!get().merging) return
   set({ merging: false })
   emit({ type: 'joined' })
-  submit()
+  score()
 }
 
 const RANK: Record<Grade, number> = { S: 4, A: 3, B: 2, C: 1, D: 0 }
 const isBetter = (a: Best, b?: Best) => !b || RANK[a.grade] > RANK[b.grade] || (a.grade === b.grade && a.fit > b.fit)
 
-export function submit() {
+function score() {
   const { level, doc, startedAt, saved: s, endless, round } = get()
-  const score = evaluate(level, doc.pieces.map((p) => ({ board: p.board, region: transformRegion(p.region, p.pose) })))
+  const result = evaluate(level, doc.pieces.map((p) => ({ board: p.board, region: transformRegion(p.region, p.pose) })))
   const seconds = Math.round((Date.now() - startedAt) / 1000)
-  const best: Best = { fit: score.fit, grade: score.grade, seconds, draws: doc.draws, cuts: doc.cuts, waste: score.waste }
-  const record = score.installed && isBetter(best, s.best[level.code])
-  set({ outcome: { ...score, seconds, record }, selected: null, preview: [], snapMark: null })
+  const best: Best = { fit: result.fit, grade: result.grade, seconds, draws: doc.draws, cuts: doc.cuts, waste: result.waste }
+  const record = result.installed && isBetter(best, s.best[level.code])
+  set({ outcome: { ...result, seconds, record }, selected: null, preview: [], snapMark: null })
   save({
     ...(record ? { best: { ...s.best, [level.code]: best } } : {}),
-    ...(endless && score.grade !== 'D' ? { endlessBest: Math.max(s.endlessBest, round) } : {}),
+    ...(endless && result.grade !== 'D' ? { endlessBest: Math.max(s.endlessBest, round) } : {}),
   })
-  emit({ type: 'submitted', grade: score.grade })
+  emit({ type: 'submitted', grade: result.grade })
 }
 
 /** 關閉結果，回到提交前的狀態繼續修改。 */
-export const resumeWork = () => set({ outcome: null })
+export const resumeWork = () => set({ outcome: null, beforeSubmit: null, doc: get().beforeSubmit ?? get().doc })
 
 export const shareUrl = (code: string) => `${location.origin}${location.pathname}?seed=${code}`
