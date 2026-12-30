@@ -7,7 +7,7 @@ import { bounds, makeRegion, transformRegion, type Region } from '../geometry/re
 import { add, lerp, scale, vec, wrapAngle, type Pose, type Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
-import { arcFrom, drawPipe, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
+import { arcFrom, dashPath, drawPipe, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
 import { Loupe } from './loupe'
 import { createTextures, type Textures } from './textures'
 import { createPencil, createRuler, drawCompass } from './toolViews'
@@ -133,10 +133,11 @@ export class Renderer {
       fillRegion(g, w, { color: i ? 0xc3cacb : 0xf4f0ec })
       strokeRegion(g, w, { width: 1.5, color: 0x8d8f8e })
     }
-    // 合併位置的放樣圖：左右兩片以深淺區分
-    for (const z of level.zones) fillRegion(g, z.region, { texture: this.textures.floor, color: z.board ? 0xe2c4a4 : 0xffffff })
+    // 合併位置的放樣圖；接縫只是參考切法，因此畫成虛線
+    fillRegion(g, level.target, { texture: this.textures.floor })
     for (const c of level.outline) strokePath(g, flatten(c), { width: 1.6, color: 0x3c342c, alpha: 0.75 })
-    for (const c of [...level.joint, ...(level.pipe ? [level.pipe] : [])]) strokePath(g, flatten(c), { width: 2, color: 0x7a4a26, alpha: 0.9 })
+    for (const c of level.joint) dashPath(g, flatten(c), { width: 2, color: 0x7a4a26, alpha: 0.9 }, 0.22, 0.13)
+    if (level.pipe) strokePath(g, flatten(level.pipe), { width: 2, color: 0x7a4a26, alpha: 0.9 })
     this.pipe.clear()
     if (level.pipe) for (const layer of [g, this.pipe]) drawPipe(layer, level.pipe)
   }

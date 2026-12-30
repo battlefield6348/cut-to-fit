@@ -25,7 +25,7 @@ export const DIFFICULTIES: Record<Difficulty, { name: string; zh: string; hint: 
   5: { name: 'MASTER', zh: '宗師', hint: '圓弧與異形榫頭並用的複合接合', types: ['H'] },
 }
 
-/** 某片木條裁切後應有的形狀。僅供引擎內部評分。 */
+/** 參考切法中，某片木條裁切後的形狀。供生成與驗證使用，不作為評分依據。 */
 export interface Zone {
   region: Region
   board: number
@@ -52,7 +52,7 @@ export interface Level {
   rejected: number
   /** 兩片合併後的外框。 */
   outline: Curve[]
-  /** 兩片實際相接的線；有管線時於管線處中斷。 */
+  /** 參考切法的接縫；有管線時於管線處中斷。 */
   joint: Curve[]
   /** 從接縫中間穿過的管線（整圓）。 */
   pipe?: Arc

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { flattenLoop, type Arc } from '../../src/geometry/primitives'
-import { area, bounds, edges, intersection, makeRegion, offset, transformRegion, union, type Region } from '../../src/geometry/region'
+import { flattenLoop, pointAt, type Arc } from '../../src/geometry/primitives'
+import { area, bounds, difference, edges, intersection, makeRegion, offset, transformRegion, union, type Region } from '../../src/geometry/region'
 import { add, cross, dist, inversePose, lerp, norm, sub, toWorld, vec, type Vec } from '../../src/geometry/vec'
 import { penHandle, pointerCancel, pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
 import { beginCut, clearDrawing, confirmCut, finishMerge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings, useGame } from '../../src/game/store'
@@ -252,7 +252,7 @@ describe('牆角管線', () => {
     expect(area(intersection(hole, level.target))).toBeLessThan(0.01)
     level.zones.forEach((z) => expect(area(intersection(offset(hole, 0.01), z.region))).toBeGreaterThan(0.02))
     expect(evaluate(level, level.zones)).toMatchObject({ grade: 'S', installed: true })
-    expect(evaluate(level, level.zones).seam).toBeLessThan(0.01)
+    expect(evaluate(level, level.zones).gapWidth).toBeLessThan(0.01)
     const filled = level.zones.map((z, i) => ({ board: z.board, region: i ? z.region : union(z.region, hole) }))
     expect(evaluate(level, filled).grade).not.toBe('S')
   })
@@ -280,11 +280,55 @@ describe('合併時的碰撞', () => {
     }
   })
 
+  /** 不照虛線切：讓第 through 片一路通到外形另一側，另一片頂著它的側邊。 */
+  const runThrough = (through: number) => {
+    const { level } = game()
+    const strip = transformRegion(level.boards[through].region, level.boards[through].home)
+    const long = intersection(strip, level.target)
+    return (_: Region, i: number) => (i === through ? long : difference(level.target, long))
+  }
+
+  it('牆角可以不照虛線切：任一片通到底都能拿 S', () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < 150; i++) {
+      startLevel(((i % 4) + 1) as 1, `free${i}`)
+      const { type, corner, code } = game().level
+      if (type !== 'I' && type !== 'J') continue
+      for (const through of [0, 1]) {
+        resetLevel()
+        expect(join(runThrough(through)), code).toMatchObject({ grade: 'S', jammed: false })
+      }
+      seen.add(`${type}${corner}`)
+    }
+    expect(seen.size).toBe(4)
+  })
+
+  it('一段直、一段斜的接縫也能拿 S', () => {
+    for (let i = 0; game().level.type !== 'I'; i++) startLevel(1, `mix${i}`)
+    const { level } = game()
+    const [a, b] = level.zones.map((z) => z.region)
+    const long = intersection(transformRegion(level.boards[1].region, level.boards[1].home), level.target)
+    // 右片只通過一半：接縫前半沿右片側邊，後半回到原本的斜口
+    const mid = pointAt(level.joint[0], 0.5)
+    const bite = intersection(difference(long, b), transformRegion(makeRegion([vec(-20, -20), vec(20, -20), vec(20, 0), vec(-20, 0)]), { pos: mid, rot: 0 }))
+    expect(area(bite)).toBeGreaterThan(0.5)
+    expect(join((_, k) => (k ? union(b, bite) : difference(a, bite)))).toMatchObject({ grade: 'S', jammed: false })
+  })
+
+  it('外形不符就不是 S：少一角或凸出一塊', () => {
+    for (let i = 0; i < 20; i++) {
+      startLevel(1, `shape${i}`)
+      const corner = game().level.boards.map((b) => toWorld(b.home, vec(0, 0)))[0]
+      const hole = makeRegion([[-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]].map(([x, y]) => add(corner, vec(x, y))))
+      expect(join((z, k) => (k ? z : difference(z, hole))).grade).not.toBe('S')
+    }
+  })
+
   it('多留木料會卡住：停在碰到的地方，不重疊也不穿過去', () => {
     for (let i = 0; i < 60; i++) {
       startLevel(((i % 5) + 1) as 1, `jam${i}`)
       const homes = game().level.boards.map((b) => b.home)
-      const r = join((z, k) => (k ? z : offset(z, 0.3)))
+      const r = join((z, k) => (k ? z : intersection(offset(z, 0.3), transformRegion(game().level.boards[k].region, homes[k]))))
       expect(r.jammed, game().level.code).toBe(true)
       expect(r.grade).not.toBe('S')
       expect(area(r.contact), game().level.code).toBeGreaterThan(0)

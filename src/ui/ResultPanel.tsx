@@ -8,10 +8,10 @@ const time = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, 
 export function ResultPanel({ outcome }: { outcome: Outcome }) {
   const { level, doc } = useGame.getState()
   const rows: [string, string][] = [
+    ['最大縫隙', `${(outcome.gapWidth * 10).toFixed(1)} mm`],
     ['縫隙面積', `${outcome.gapArea.toFixed(2)} cm²`],
-    ['超出放樣圖', `${outcome.excessArea.toFixed(2)} cm²`],
-    ['最大邊界偏差', `${(outcome.maxDeviation * 10).toFixed(1)} mm`],
-    ...(outcome.seam === null ? [] : [['最大接縫', `${(outcome.seam * 10).toFixed(1)} mm`] as [string, string]]),
+    ['最多超出外形', `${(outcome.excessWidth * 10).toFixed(1)} mm`],
+    ['超出面積', `${outcome.excessArea.toFixed(2)} cm²`],
     ['材料浪費率', `${outcome.waste.toFixed(1)}%`],
     ['作圖／裁切', `${doc.draws}／${doc.cuts} 次`],
     ['完成時間', time(outcome.seconds)],
@@ -24,7 +24,7 @@ export function ResultPanel({ outcome }: { outcome: Outcome }) {
         {outcome.jammed ? '卡住了，合不起來' : outcome.installed ? COMMENTS[outcome.grade] : '左右兩片都要放到中間合併'}
         {outcome.record && <em>新紀錄</em>}
       </p>
-      {outcome.jammed && <p className="warn">標示處多留了木料，頂住了對方。按「繼續修改」再修一下。</p>}
+      {outcome.jammed && <p className="warn">標示處多留了木料，被頂住了。按「繼續修改」再修一下。</p>}
       <p className="legend"><i className="gap" />縫隙{outcome.jammed && <><i className="contact" />卡住處</>}</p>
       <dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       <div className="actions">

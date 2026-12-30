@@ -30,6 +30,8 @@ export const click = (p: Vec) => dragTo(p)
 export function zoomIn() {
   setViewport(40000, 40000)
   zoomAt(0, 0, 250 / game().view.zoom)
+  const { view, viewport } = game()
+  useGame.setState({ view: { ...view, x: -viewport.w / 2 / view.zoom, y: -viewport.h / 2 / view.zoom } })
 }
 
 /** 讓刻度 0 對準 a，並旋轉至作圖邊通過 b。 */

@@ -1,8 +1,4 @@
-import { curvesOf, flatten, type Line } from '../geometry/primitives'
-import {
-  area, boundaryDistance, contains, difference, edges, intersection, offset, sampleLines, union, type Region,
-} from '../geometry/region'
-import type { Vec } from '../geometry/vec'
+import { area, difference, intersection, offset, union, type Region } from '../geometry/region'
 import type { Level } from '../level/types'
 
 export type Grade = 'S' | 'A' | 'B' | 'C' | 'D'
@@ -18,10 +14,9 @@ export interface Score {
   gap: Region
   gapArea: number
   excessArea: number
-  /** 理想邊界與實際邊界的最大偏差（公分）。 */
-  maxDeviation: number
-  /** 兩片之間的最大接縫寬度；尚未裝齊時為 null。 */
-  seam: number | null
+  /** 縫隙最寬處，以及超出放樣圖外形最多處的寬度（公分）。 */
+  gapWidth: number
+  excessWidth: number
   /** 材料彼此重疊的面積。 */
   overlapArea: number
   waste: number
@@ -35,59 +30,48 @@ const GRADES: { grade: Grade; fit: number; deviation: number; overlap: number }[
   { grade: 'C', fit: 90, deviation: 1.4, overlap: 4 },
 ]
 
-const SAMPLE_STEP = 0.15
-
 /** 窄於 0.1 mm 的細縫肉眼看不見，且近乎退化的多邊形會被繪圖引擎填成大片色塊。 */
 const HAIRLINE = 0.01
-const visible = (r: Region) => offset(offset(r, -HAIRLINE / 2), HAIRLINE / 2)
+const opened = (r: Region, width: number): Region => offset(offset(r, -width / 2), width / 2)
 
+/** 只看合起來的外形與縫隙；兩片之間的接縫走在哪裡、是什麼形狀都不影響評分。 */
 export function evaluate(level: Level, pieces: Placed[]): Score {
   const placed = pieces.filter((p) => area(intersection(p.region, level.target)) > 0.05)
   const all = placed.reduce<Region>((acc, p) => union(acc, p.region), [])
   const overlapArea = Math.max(0, placed.reduce((s, p) => s + area(p.region), 0) - area(all))
-
-  let matched = 0
-  let maxDeviation = 0
-  let installed = true
-  const byZone = level.zones.map((zone) => {
-    const mine = placed.filter((p) => p.board === zone.board).reduce<Region>((acc, p) => union(acc, p.region), [])
-    const inside = area(intersection(zone.region, mine))
-    if (inside < 0.05) installed = false
-    matched += inside
-    if (mine.length) maxDeviation = Math.max(maxDeviation, hausdorff(zone.region, mine))
-    return mine
-  })
+  const installed = level.boards.every((_, i) => placed.some((p) => p.board === i))
 
   const gap = difference(level.target, all)
-  const fit = (matched / (area(union(level.target, all)) + overlapArea)) * 100
+  const excess = difference(all, level.target)
+  const matched = area(level.target) - area(gap)
+  const [gapWidth, excessWidth] = [thickness(gap), thickness(excess)]
+  const fit = (matched / (area(level.target) + area(excess) + overlapArea)) * 100
   const boardArea = level.boards.reduce((s, b) => s + area(b.region), 0)
-  const passed = GRADES.find((g) => fit >= g.fit && maxDeviation <= g.deviation && overlapArea <= g.overlap)
+  const passed = GRADES.find((g) => fit >= g.fit && Math.max(gapWidth, excessWidth) <= g.deviation && overlapArea <= g.overlap)
   return {
     fit,
     grade: installed && passed ? passed.grade : 'D',
     installed,
-    gap: visible(gap),
+    gap: opened(gap, HAIRLINE),
     gapArea: area(gap),
-    excessArea: area(difference(all, level.target)),
-    maxDeviation,
-    seam: installed ? seamWidth(level, byZone) : null,
+    excessArea: area(excess),
+    gapWidth,
+    excessWidth,
     overlapArea,
     waste: (1 - matched / boardArea) * 100,
   }
 }
 
-function hausdorff(a: Region, b: Region): number {
-  const oneWay = (from: Region, to: Region) => {
-    const target = edges(to)
-    return sampleLines(edges(from), SAMPLE_STEP).reduce((m, p) => Math.max(m, boundaryDistance(target, p)), 0)
+/** 區域最寬處的寬度（能放進去的最大圓的直徑）。 */
+function thickness(r: Region): number {
+  const fits = (w: number) => offset(r, -w / 2).length > 0
+  if (!r.length || !fits(HAIRLINE)) return 0
+  let [low, high] = [HAIRLINE, HAIRLINE * 2]
+  while (high < 20 && fits(high)) [low, high] = [high, high * 2]
+  for (let i = 0; i < 10; i++) {
+    const mid = (low + high) / 2
+    if (fits(mid)) low = mid
+    else high = mid
   }
-  return Math.max(oneWay(a, b), oneWay(b, a))
-}
-
-/** 沿接合線取樣，累加到兩側材料的距離即為該處縫寬。 */
-function seamWidth(level: Level, sides: Region[]): number {
-  const boundaries = sides.map(edges)
-  const joint = level.joint.flatMap((c) => curvesOf({ t: 'path', pts: flatten(c) }) as Line[])
-  const widthAt = (p: Vec) => sides.reduce((s, r, i) => s + (contains(r, p) ? 0 : boundaryDistance(boundaries[i], p)), 0)
-  return sampleLines(joint, SAMPLE_STEP).reduce((m, p) => Math.max(m, widthAt(p)), 0)
+  return low
 }

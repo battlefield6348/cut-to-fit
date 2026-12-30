@@ -15,7 +15,7 @@ describe('以直尺、圓規、鉛筆實際操作解題', () => {
       types.add(game().level.type)
       try {
         const r = solve(by)
-        if (r.grade !== 'S') failures.push(`${game().level.code}(${game().level.type}) ${r.grade} ${r.fit.toFixed(2)} 偏差${r.maxDeviation.toFixed(3)}`)
+        if (r.grade !== 'S') failures.push(`${game().level.code}(${game().level.type}) ${r.grade} ${r.fit.toFixed(2)} 縫隙${r.gapWidth.toFixed(3)} 超出${r.excessWidth.toFixed(3)}`)
       } catch (e) {
         failures.push(`${game().level.code}(${game().level.type}) ${(e as Error).message.split('\n')[0]}`)
       }

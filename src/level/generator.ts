@@ -1,5 +1,5 @@
 import { arcFromBulge, circle, flattenLoop, line, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
-import { bounds, difference, makeRegion, transformRegion } from '../geometry/region'
+import { bounds, components, difference, intersection, makeRegion, transformRegion } from '../geometry/region'
 import { add, angleOf, dist, polar, scale, toLocal, toWorld, vec, type Pose, type Vec } from '../geometry/vec'
 import { createRng, type Rng } from './rng'
 import { makeJoint, type TenonShape } from './shapes'
@@ -138,7 +138,7 @@ function buildCandidate(rng: Rng, recipe: Recipe, corner: Corner): Omit<Level, '
   const region = (loop: Curve[]) => makeRegion(flattenLoop(loop.map(place)))
   const spare = () => rng.range(0.8, 1.8)
   const plank = (loop: Curve[], cut: Curve[], axis: Vec, extra: number, entry = axis): Plank =>
-    ({ region: region(loop), cut: cut.map(place), axis: pose.rot + angleOf(flip(axis)), spare: extra, entry: polar(pose.rot + angleOf(flip(entry))) })
+    ({ region: region(loop), whole: region(outline), cut: cut.map(place), axis: pose.rot + angleOf(flip(axis)), spare: extra, entry: polar(pose.rot + angleOf(flip(entry))) })
   const host = plank([...outline.slice(0, from), ...hostCut, ...outline.slice(to)], hostCut, layout.axes.host, layout.hostSpare ? spare() : 0,
     // 靠著牆的木條沿牆滑入；榫口木條沒有牆，從側面推入
     layout.walls.length ? layout.axes.host : vec(-1, 0))
@@ -161,13 +161,21 @@ function buildCandidate(rng: Rng, recipe: Recipe, corner: Corner): Omit<Level, '
 
 const uniquePoints = (pts: Vec[]) => pts.filter((p, i) => pts.findIndex((q) => dist(p, q) < 1e-6) === i)
 
-interface Plank { region: Vec[][]; cut: Curve[]; axis: number; spare: number; entry: Vec }
+interface Plank { region: Vec[][]; whole: Vec[][]; cut: Curve[]; axis: number; spare: number; entry: Vec }
 
-/** 寬度與遠端皆為成品尺寸，只在接合端多留 spare，玩家因此只需處理接合處。 */
-function makeBoard(rng: Rng, { region, axis, spare, entry }: Plank, tilt: number): Board {
-  const { min, max } = bounds(region.flat().map((p) => toLocal({ pos: vec(0, 0), rot: axis }, p)))
+/**
+ * 寬度與遠端皆為成品尺寸，只在接合端加長，玩家因此只需處理接合處。
+ * 長度足以沿著木條一路通到外形的另一側，接縫怎麼走由玩家決定。
+ */
+function makeBoard(rng: Rng, { region, whole, axis, spare, entry }: Plank, tilt: number): Board {
+  const frame: Pose = { pos: vec(0, 0), rot: axis }
+  const local = (r: Vec[][]) => r.map((p) => p.map((v) => toLocal(frame, v)))
+  const { min: near, max } = bounds(local(region).flat())
+  const lane = makeRegion([vec(near.x - 30, near.y + 0.01), vec(max.x, near.y + 0.01), vec(max.x, max.y - 0.01), vec(near.x - 30, max.y - 0.01)])
+  const through = components(intersection(lane, makeRegion(local(whole)[0]))).map((r) => bounds(r.flat())).filter((b) => b.max.x > max.x - 0.1)
+  const min = vec(Math.min(near.x, ...through.map((b) => b.min.x)), near.y)
   const [hl, hw] = [(max.x - min.x + spare) / 2, (max.y - min.y) / 2]
-  const home: Pose = { pos: toWorld({ pos: vec(0, 0), rot: axis }, vec(max.x - hl, (min.y + max.y) / 2)), rot: axis }
+  const home: Pose = { pos: toWorld(frame, vec(max.x - hl, (min.y + max.y) / 2)), rot: axis }
   return {
     region: makeRegion([vec(-hl, -hw), vec(hl, -hw), vec(hl, hw), vec(-hl, hw)]),
     pose: { pos: vec(0, 0), rot: axis + rng.range(-tilt, tilt) },
