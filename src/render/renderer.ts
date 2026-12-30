@@ -7,7 +7,7 @@ import { bounds, makeRegion, transformRegion, type Region } from '../geometry/re
 import { add, lerp, scale, vec, wrapAngle, type Pose, type Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
-import { arcFrom, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
+import { arcFrom, drawPipe, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
 import { createTextures, type Textures } from './textures'
 import { createPencil, createRuler, drawCompass } from './toolViews'
 
@@ -28,6 +28,8 @@ export class Renderer {
   private scene = new Container()
   private benchInk = new Graphics()
   private pieceLayer = new Container()
+  /** 合併時管線畫在木條之上；作圖時只留在底圖，避免遮住輔助線。 */
+  private pipe = new Graphics()
   private overlay = new Graphics()
   private toolLayer = new Container()
   private ruler = createRuler()
@@ -54,7 +56,7 @@ export class Renderer {
   private mount() {
     this.bench = new TilingSprite({ texture: this.textures.bench, width: 10, height: 10 })
     this.toolLayer.addChild(this.ruler, this.compass)
-    this.world.addChild(this.scene, this.benchInk, this.pieceLayer, this.fx, this.overlay, this.toolLayer, this.preview)
+    this.world.addChild(this.scene, this.benchInk, this.pieceLayer, this.pipe, this.fx, this.overlay, this.toolLayer, this.preview)
     this.app.stage.addChild(this.bench, this.world, this.pencil)
     this.app.ticker.add((t) => this.frame(t.deltaMS))
     this.cleanup.push(onGameEvent((e) => this.onEvent(e)))
@@ -95,6 +97,7 @@ export class Renderer {
       drawCompass(this.compass, s.compass, active, active && s.compassMode === 'arc', s.view.zoom)
     }
     if (changed('faces', 'outcome', 'tool', 'merging')) this.toolLayer.alpha = s.faces || s.outcome || s.merging ? 0.12 : s.tool === 'hand' ? 0.9 : 1
+    if (changed('merging', 'outcome')) this.pipe.visible = s.merging || !!s.outcome
     if (changed('faces', 'outcome', 'doc', 'selected') || zoomed) this.drawOverlay(s)
     if (changed('preview', 'snapMark', 'pencilMode') || zoomed) this.drawPreview(s)
   }
@@ -120,7 +123,9 @@ export class Renderer {
     // 合併位置的放樣圖：左右兩片以深淺區分
     for (const z of level.zones) fillRegion(g, z.region, { texture: this.textures.floor, color: z.board ? 0xe2c4a4 : 0xffffff })
     for (const c of level.outline) strokePath(g, flatten(c), { width: 1.6, color: 0x3c342c, alpha: 0.75 })
-    for (const c of level.joint) strokePath(g, flatten(c), { width: 2, color: 0x7a4a26, alpha: 0.9 })
+    for (const c of [...level.joint, ...(level.pipe ? [level.pipe] : [])]) strokePath(g, flatten(c), { width: 2, color: 0x7a4a26, alpha: 0.9 })
+    this.pipe.clear()
+    if (level.pipe) for (const layer of [g, this.pipe]) drawPipe(layer, level.pipe)
   }
 
   private syncPieces({ doc, view }: GameState) {

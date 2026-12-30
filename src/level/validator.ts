@@ -83,6 +83,6 @@ const candidateRotations = (level: Level) => [
 ]
 
 function checkIdealFit(level: Level): string[] {
-  const result = evaluate(level, level.zones.map((z) => ({ board: z.board, region: z.region })))
+  const result = evaluate(level, level.zones)
   return result.grade === 'S' && result.fit > 99.99 ? [] : ['理想答案無法取得滿分']
 }

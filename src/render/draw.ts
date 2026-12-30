@@ -1,5 +1,5 @@
 import { Graphics, Matrix, type Texture } from 'pixi.js'
-import { flatten, type Geom } from '../geometry/primitives'
+import { flatten, type Arc, type Geom } from '../geometry/primitives'
 import { components, type Region } from '../geometry/region'
 import { dist, lerp, type Vec } from '../geometry/vec'
 import type { Stroke } from '../tools/drawing'
@@ -83,3 +83,11 @@ export function drawStroke(g: Graphics, geom: Geom, kind: Stroke['kind'], zoom: 
 /** Pixi 的 arc 會自前一點連線；先移到弧的起點避免多餘線段。 */
 export const arcFrom = (g: Graphics, x: number, y: number, r: number, from: number, to: number) =>
   g.moveTo(x + Math.cos(from) * r, y + Math.sin(from) * r).arc(x, y, r, from, to)
+
+/** 俯視的水管：管壁與管口；略小於切口，讓輪廓線保持可見。 */
+export function drawPipe(g: Graphics, { c, r }: Arc) {
+  const [x, y, R] = [px(c.x), px(c.y), px(r) * 0.95]
+  g.circle(x, y, R).fill({ color: 0xaeb6ba }).stroke({ width: 1.5, color: 0x5d666b })
+  g.circle(x - R * 0.06, y - R * 0.06, R * 0.86).fill({ color: 0xd9dfe1 })
+  g.circle(x, y, R * 0.68).fill({ color: 0x59636a }).stroke({ width: 1.5, color: 0x474f54 })
+}

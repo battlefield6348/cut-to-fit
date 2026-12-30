@@ -1,6 +1,6 @@
 # Craftometry — 工匠幾何
 
-用直尺、圓規與鉛筆在左右兩根木條上作圖、裁切，再合併成密合的木工接頭（斜口、榫接與牆角斜接）。
+用直尺、圓規與鉛筆在左右兩根木條上作圖、裁切，再合併成密合的木工接頭（斜口、榫接與內、外牆角斜接，以及繞過管線的牆角）。
 
 線上遊玩：<https://battlefield6348.github.io/cut-to-fit/>
 
@@ -18,7 +18,7 @@
 ```bash
 npm install
 npm run dev        # 開發伺服器
-npm test           # 單元、整合與 10 類 × 1,000 組種子測試
+npm test           # 單元、整合與 11 類 × 1,000 組種子測試
 npx playwright install chromium && npm run test:e2e
 npm run build
 ```

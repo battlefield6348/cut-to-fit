@@ -1,9 +1,9 @@
-import { flattenLoop, line, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
-import { bounds, makeRegion, transformRegion } from '../geometry/region'
+import { arcFromBulge, circle, flattenLoop, line, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
+import { bounds, difference, makeRegion, transformRegion } from '../geometry/region'
 import { add, angleOf, dist, polar, scale, toLocal, toWorld, vec, type Pose, type Vec } from '../geometry/vec'
 import { createRng, type Rng } from './rng'
 import { makeJoint, type TenonShape } from './shapes'
-import { DIFFICULTIES, type Board, type Difficulty, type Level, type LevelType } from './types'
+import { DIFFICULTIES, type Board, type Corner, type Difficulty, type Level, type LevelType } from './types'
 import { validateLevel } from './validator'
 
 const MAX_ATTEMPTS = 500
@@ -16,6 +16,8 @@ interface Recipe {
   tenons: TenonShape[]
   /** 榫頭木條的寬度；牆角關卡為斜口長度。 */
   width: [number, number]
+  /** 接縫中間有管線穿過，兩片各挖半圓。 */
+  pipe?: boolean
   /** 榫口可能在左片，也可能在右片。 */
   mirror: boolean
   /** 原始木條相對放樣圖的最大偏轉（弧度）。 */
@@ -36,6 +38,7 @@ function recipeFor(type: LevelType, d: Difficulty, rng: Rng): Recipe {
     case 'G': return { ...wide, tenons: [rng.pick(straight), rng.pick(straight)] }
     case 'I': return { ...base, layout: 'corner', width: [4.4, 5.4], tenons: [] }
     case 'J': return { ...base, layout: 'corner', width: [5.6, 6.4], tenons: [rng.pick<TenonShape>(['rect', 'slant', 'tri', 'dovetail', 'arc'])] }
+    case 'K': return { ...base, layout: 'corner', width: [5.6, 6.4], tenons: [], pipe: true }
     case 'H': return { ...wide, tenons: rng.shuffle<TenonShape>(['arc', rng.pick<TenonShape>(['slant', 'tri', 'dovetail'])]) }
   }
 }
@@ -54,6 +57,7 @@ interface Layout {
   axes: { host: Vec; guest: Vec }
   /** host 是否也需要切斜口。 */
   hostSpare: boolean
+  corner?: Corner
   walls: Vec[][]
   rot: number
 }
@@ -79,7 +83,7 @@ function lapLayout(rng: Rng, recipe: Recipe): Layout {
 }
 
 /** 兩根木條各沿一面牆，在牆角相會；寬度不同時，斜口不會剛好平分夾角。 */
-function cornerLayout(rng: Rng, recipe: Recipe): Layout {
+function cornerLayout(rng: Rng, recipe: Recipe, corner: Corner): Layout {
   const contact = rng.range(...recipe.width)
   const arm = () => { const phi = rng.range(2.1, 2.45); return vec(Math.sin(phi), Math.cos(phi)) }
   const [guest, mirrored] = [arm(), arm()]
@@ -87,26 +91,44 @@ function cornerLayout(rng: Rng, recipe: Recipe): Layout {
   const [reachGuest, reachHost] = [rng.range(5, 6.5), rng.range(5, 6.5)]
   const [inner, outer] = [vec(0, 0), vec(0, contact)]
   const [guestEnd, hostEnd] = [scale(guest, reachGuest), scale(host, reachHost)]
-  const ceiling = Math.min(guestEnd.y, hostEnd.y) - 1.2
-  const ridge = vec(0, ceiling)
+  const [guestFar, hostFar] = [add(outer, scale(guest, reachGuest - contact * guest.y)), add(outer, scale(host, reachHost - contact * host.y))]
+  // 外牆角的牆在兩片木條之間，內牆角的牆在木條外側；木條本身的幾何相同
+  const [apex, hostSide, guestSide, back] = corner === 'outer'
+    ? [inner, hostEnd, guestEnd, Math.min(guestEnd.y, hostEnd.y) - 1.2]
+    : [outer, hostFar, guestFar, contact + 1.2]
+  const ridge = vec(0, back)
   return {
     corners: [
-      inner, guestEnd, add(outer, scale(guest, reachGuest - contact * guest.y)),
-      outer, add(outer, scale(host, reachHost - contact * host.y)), hostEnd,
+      inner, guestEnd, guestFar,
+      outer, hostFar, hostEnd,
     ],
     guest: [0, 3], top: 0, contact, skew: guest.y / guest.x, axes: { host, guest },
-    hostSpare: true, walls: [[inner, ridge, vec(hostEnd.x, ceiling), hostEnd], [inner, guestEnd, vec(guestEnd.x, ceiling), ridge]], rot: rng.range(-0.08, 0.08),
+    hostSpare: true, corner, walls: [[apex, ridge, vec(hostSide.x, back), hostSide], [apex, guestSide, vec(guestSide.x, back), ridge]],
+    rot: rng.range(-0.08, 0.08),
   }
 }
 
+/** 管線圓心落在接縫上；兩片的切線各自繞過管線的一側。 */
+function pipeJoint(rng: Rng, length: number, side: 1 | -1) {
+  const r = rng.range(0.9, 1.25)
+  const mid = length * rng.range(0.42, 0.58)
+  const [from, to] = [vec(0, mid - r), vec(0, mid + r)]
+  const joint = [line(vec(0, 0), from), line(to, vec(0, length))]
+  const around = (bulge: number) => [joint[0], arcFromBulge(from, to, bulge), joint[1]]
+  return { joint, hostCut: around(side * r), guestCut: around(-side * r), pipe: circle(vec(0, mid), r) }
+}
+
 /** 產生單一候選場景；不保證合法，須經 validateLevel。 */
-function buildCandidate(rng: Rng, recipe: Recipe): Omit<Level, 'code' | 'difficulty' | 'type' | 'rejected'> | null {
+function buildCandidate(rng: Rng, recipe: Recipe, corner: Corner): Omit<Level, 'code' | 'difficulty' | 'type' | 'rejected'> | null {
   const side = recipe.mirror && rng.chance(0.5) ? -1 : 1
   const flip = (p: Vec) => vec(side * p.x, p.y)
-  const layout = (recipe.layout === 'lap' ? lapLayout : cornerLayout)(rng, recipe)
+  const layout = recipe.layout === 'lap' ? lapLayout(rng, recipe) : cornerLayout(rng, recipe, corner)
   const { top, contact, skew } = layout
-  const joint = makeJoint(rng, { shapes: recipe.tenons, length: contact, skew, at: (t, d) => flip(vec(-d, top + t)), side })
-  if (!joint) return null
+  const plain = recipe.pipe ? null : makeJoint(rng, { shapes: recipe.tenons, length: contact, skew, at: (t, d) => flip(vec(-d, top + t)), side })
+  if (!recipe.pipe && !plain) return null
+  const { joint, hostCut, guestCut, pipe } = plain
+    ? { joint: plain, hostCut: plain, guestCut: plain, pipe: undefined }
+    : pipeJoint(rng, contact, side)
 
   const pose: Pose = { pos: vec(0, 0), rot: side * layout.rot }
   const place = (c: Curve) => transform(c, pose)
@@ -115,29 +137,31 @@ function buildCandidate(rng: Rng, recipe: Recipe): Omit<Level, 'code' | 'difficu
   const [from, to] = layout.guest
   const region = (loop: Curve[]) => makeRegion(flattenLoop(loop.map(place)))
   const spare = () => rng.range(0.8, 1.8)
-  const plank = (loop: Curve[], axis: Vec, extra: number, entry = axis): Plank =>
-    ({ region: region(loop), axis: pose.rot + angleOf(flip(axis)), spare: extra, entry: polar(pose.rot + angleOf(flip(entry))) })
-  const host = plank([...outline.slice(0, from), ...joint, ...outline.slice(to)], layout.axes.host, layout.hostSpare ? spare() : 0,
+  const plank = (loop: Curve[], cut: Curve[], axis: Vec, extra: number, entry = axis): Plank =>
+    ({ region: region(loop), cut: cut.map(place), axis: pose.rot + angleOf(flip(axis)), spare: extra, entry: polar(pose.rot + angleOf(flip(entry))) })
+  const host = plank([...outline.slice(0, from), ...hostCut, ...outline.slice(to)], hostCut, layout.axes.host, layout.hostSpare ? spare() : 0,
     // 靠著牆的木條沿牆滑入；榫口木條沒有牆，從側面推入
     layout.walls.length ? layout.axes.host : vec(-1, 0))
-  const guest = plank([...outline.slice(from, to), ...[...joint].reverse().map(reverseCurve)], layout.axes.guest, spare())
+  const guest = plank([...outline.slice(from, to), ...[...guestCut].reverse().map(reverseCurve)], guestCut, layout.axes.guest, spare())
   const planks = side === 1 ? [host, guest] : [guest, host]
-  const edges = [...outline, ...joint].map(place)
+  const edges = [...new Set([...outline, ...hostCut, ...guestCut])].map(place)
   const walls = layout.walls.map((w) => transformRegion(makeRegion(w.map(flip)), pose))
 
   return arrange({
     outline: outline.map(place), joint: joint.map(place), edges,
     vertices: uniquePoints(edges.map((c) => pointAt(c, 0))),
-    target: region(outline),
-    zones: planks.map((p, board) => ({ board, region: p.region })),
+    pipe: pipe && transform(pipe, pose),
+    target: pipe ? difference(region(outline), region([hostCut[1], reverseCurve(guestCut[1])])) : region(outline),
+    zones: planks.map((p, board) => ({ board, region: p.region, cut: p.cut })),
     boards: planks.map((p) => makeBoard(rng, p, recipe.tilt)),
+    corner: layout.corner,
     walls: side === 1 ? walls : walls.reverse(),
   })
 }
 
 const uniquePoints = (pts: Vec[]) => pts.filter((p, i) => pts.findIndex((q) => dist(p, q) < 1e-6) === i)
 
-interface Plank { region: Vec[][]; axis: number; spare: number; entry: Vec }
+interface Plank { region: Vec[][]; cut: Curve[]; axis: number; spare: number; entry: Vec }
 
 /** 寬度與遠端皆為成品尺寸，只在接合端多留 spare，玩家因此只需處理接合處。 */
 function makeBoard(rng: Rng, { region, axis, spare, entry }: Plank, tilt: number): Board {
@@ -153,7 +177,7 @@ function makeBoard(rng: Rng, { region, axis, spare, entry }: Plank, tilt: number
 }
 
 /** 放樣圖置中，左右兩側各放一片木條。 */
-function arrange<T extends Pick<Level, 'outline' | 'joint' | 'edges' | 'vertices' | 'target' | 'zones' | 'boards' | 'walls'>>(s: T): T {
+function arrange<T extends Pick<Level, 'outline' | 'joint' | 'pipe' | 'edges' | 'vertices' | 'target' | 'zones' | 'boards' | 'walls'>>(s: T): T {
   const { min, max } = bounds([s.target, ...s.walls].flat(2))
   const shift: Pose = { pos: vec(-(min.x + max.x) / 2, -(min.y + max.y) / 2), rot: 0 }
   const reach = (max.x - min.x) / 2 + SPACING
@@ -162,10 +186,11 @@ function arrange<T extends Pick<Level, 'outline' | 'joint' | 'edges' | 'vertices
     ...s,
     outline: move(s.outline),
     joint: move(s.joint),
+    pipe: s.pipe && transform(s.pipe, shift),
     edges: move(s.edges),
     vertices: s.vertices.map((v) => add(v, shift.pos)),
     target: transformRegion(s.target, shift),
-    zones: s.zones.map((z) => ({ ...z, region: transformRegion(z.region, shift) })),
+    zones: s.zones.map((z) => ({ ...z, region: transformRegion(z.region, shift), cut: move(z.cut) })),
     walls: s.walls.map((w) => transformRegion(w, shift)),
     boards: s.boards.map((b, i) => {
       // 木條對稱於自身中心，外接框半寬即為所需距離
@@ -180,9 +205,11 @@ export interface LevelRequest { difficulty: Difficulty; seed: string; type?: Lev
 /** 同一 difficulty + seed 必定得到同一關卡。type 只供測試指定類型。 */
 export function generateLevel({ difficulty, seed, type }: LevelRequest): Level {
   const chosen = type ?? createRng(`${difficulty}:${seed}:type`).pick(DIFFICULTIES[difficulty].types)
+  // 獨立的亂數來源，不影響木條的形狀
+  const corner = createRng(`${difficulty}:${seed}:corner`).pick<Corner>(['outer', 'inner'])
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const rng = createRng(`${difficulty}:${seed}:${chosen}:${attempt}`)
-    const candidate = buildCandidate(rng, recipeFor(chosen, difficulty, rng))
+    const candidate = buildCandidate(rng, recipeFor(chosen, difficulty, rng), corner)
     if (!candidate) continue
     const level: Level = {
       ...candidate,

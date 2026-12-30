@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { pointerCancel } from '../game/controller'
 import { cancelCut, markHelpSeen, openMenu, redo, resetLevel, selectTool, setViewport, undo, useGame, type Tool } from '../game/store'
-import { DIFFICULTIES, LEVEL_NAMES } from '../level/types'
+import { DIFFICULTIES, levelName } from '../level/types'
 import { attachInput } from '../render/input'
 import { Renderer } from '../render/renderer'
 import { copyShareUrl, HelpDialog, SettingsDialog } from './Dialogs'
@@ -89,7 +89,7 @@ export function App() {
             <h1>Craftometry<span>工匠幾何</span></h1>
             <p className="badge">
               LEVEL 0{level.difficulty}<span> · {info.name}</span>
-              <small>{LEVEL_NAMES[level.type]}{endless && ` · 無盡第 ${round} 關`}</small>
+              <small>{levelName(level)}{endless && ` · 無盡第 ${round} 關`}</small>
             </p>
             <button className="seed" onClick={() => copyShareUrl(level.code)} title="複製此關卡的分享連結">Seed <b>#{level.code}</b></button>
             <button className="square" onClick={resetLevel} aria-label="重置關卡" title="重置關卡">{icons.reset}</button>

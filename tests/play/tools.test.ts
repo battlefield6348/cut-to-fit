@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Arc } from '../../src/geometry/primitives'
-import { area, edges } from '../../src/geometry/region'
+import { flattenLoop, type Arc } from '../../src/geometry/primitives'
+import { area, edges, intersection, makeRegion, offset, union } from '../../src/geometry/region'
 import { add, cross, dist, lerp, norm, sub, toWorld, vec, type Vec } from '../../src/geometry/vec'
 import { pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
 import { beginCut, clearDrawing, confirmCut, finishMerge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
+import { evaluate } from '../../src/game/scoring'
 import { compassTip } from '../../src/tools/compass'
 import { edgePoint } from '../../src/tools/ruler'
 import { alignRuler, click, dragTo, game, moveCompass, moveRulerTo, openCompass, ruleLine, solve, sweep, zoomIn } from './artisan'
@@ -159,14 +160,33 @@ describe('提交與合併', () => {
     expect(game().outcome, '重置後不應再評分').toBeNull()
   })
 
-  it('牆角關卡的兩片沿各自的牆面滑入', () => {
-    for (let i = 0; game().level.type !== 'I'; i++) startLevel(1, `wall${i}`)
-    const { boards, walls } = game().level
+  it.each(['outer', 'inner'] as const)('牆角關卡的兩片沿各自的牆面滑入：%s', (corner) => {
+    for (let i = 0; game().level.type !== 'I' || game().level.corner !== corner; i++) startLevel(1, `wall${i}`)
+    const { boards, walls, target } = game().level
+    // 牆面緊貼木條，但不與木條重疊
+    for (const w of walls) {
+      expect(area(intersection(w, target))).toBeLessThan(1e-3)
+      expect(area(intersection(offset(w, 0.01), target))).toBeGreaterThan(0.03)
+    }
     boards.forEach(({ entry }, i) => {
       const along = edges(walls[i]).some(({ a, b }) => Math.abs(cross(entry, norm(sub(b, a)))) < 1e-4)
       expect(along).toBe(true)
       expect(Math.sign(entry.x)).toBe(i ? 1 : -1)
     })
+  })
+})
+
+describe('牆角管線', () => {
+  it('兩片合起來剛好包住管線，只切成斜口則無法取得 S', () => {
+    for (let i = 0; game().level.type !== 'K'; i++) startLevel(2, `pipe${i}`)
+    const { level } = game()
+    const hole = makeRegion(flattenLoop([level.pipe!]))
+    expect(area(intersection(hole, level.target))).toBeLessThan(0.01)
+    level.zones.forEach((z) => expect(area(intersection(offset(hole, 0.01), z.region))).toBeGreaterThan(0.02))
+    expect(evaluate(level, level.zones)).toMatchObject({ grade: 'S', installed: true })
+    expect(evaluate(level, level.zones).seam).toBeLessThan(0.01)
+    const filled = level.zones.map((z, i) => ({ board: z.board, region: i ? z.region : union(z.region, hole) }))
+    expect(evaluate(level, filled).grade).not.toBe('S')
   })
 })
 

@@ -168,7 +168,7 @@ function assignCut(c: Curve) {
 function buildZone(zone: Zone) {
   const { level } = game()
   const shift = orientBoard(zone)
-  const start = pointAt(level.joint[0], 0)
+  const start = pointAt(zone.cut[0], 0)
   const plank = edges(game().doc.pieces.find((p) => p.board === zone.board)!.region)
   const { pose } = game().doc.pieces.find((p) => p.board === zone.board)!
   const onEdge = (p: Vec) => boundaryDistance(plank, toLocal(pose, p)) < 1e-4
@@ -177,7 +177,7 @@ function buildZone(zone: Zone) {
     .filter((v) => dist(v, start) > 0.5 && boundaryDistance(edges(zone.region), v) < 1e-4 && corners(transformRegion(game().doc.pieces.find((p) => p.board === zone.board)!.region, pose)).some((c) => dist(c, add(v, shift)) < 1e-4))
     .reduce((a, b) => (dist(b, start) < dist(a, start) ? b : a))
   let from = carry(corner, start, add(corner, shift))
-  for (const c of level.joint) {
+  for (const c of zone.cut) {
     const to = carry(pointAt(c, 0), pointAt(c, 1), from)
     if (c.t === 'arc') copyArc(c, from)
     else if (![0, 0.5, 1].every((u) => onEdge(lerp(from, to, u)))) {
@@ -195,7 +195,7 @@ function buildZone(zone: Zone) {
 
 function dragHome(zone: Zone) {
   const piece = game().doc.pieces.find((p) => p.board === zone.board)!
-  const held = insidePoint({ board: 0, region: piece.region })
+  const held = insidePoint(piece)
   putToolsAway()
   // 靠近即可，最後由角對角吸附就位
   dragTo(toWorld(piece.pose, held), add(toWorld(game().level.boards[zone.board].home, held), vec(0.02, -0.015)))
@@ -209,7 +209,7 @@ function copyArc(arc: Arc, from: Vec) {
   assignCut({ ...arc, c: placed })
 }
 
-function insidePoint({ region }: Zone): Vec {
+function insidePoint({ region }: Pick<Zone, 'region'>): Vec {
   const border = edges(region)
   const { min, max } = bounds(region.flat())
   let best = min

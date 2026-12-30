@@ -1,26 +1,37 @@
-import type { Curve } from '../geometry/primitives'
+import type { Arc, Curve } from '../geometry/primitives'
 import type { Region } from '../geometry/region'
 import type { Pose, Vec } from '../geometry/vec'
 
-export type LevelType = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J'
+export type LevelType = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K'
+/** outer：外牆角，木條包住凸出的牆；inner：內牆角，木條靠在凹進的牆裡。 */
+export type Corner = 'outer' | 'inner'
 export type Difficulty = 1 | 2 | 3 | 4 | 5
 
 export const LEVEL_NAMES: Record<LevelType, string> = {
   A: '方榫', B: '斜榫', C: '三角榫', D: '鳩尾榫',
   E: '梯形榫', F: '圓弧榫', G: '雙榫', H: '複合榫',
-  I: '牆角斜接', J: '牆角榫接',
+  I: '牆角斜接', J: '牆角榫接', K: '牆角管線',
 }
+
+/** 畫面顯示的關卡名稱；牆角關卡區分內外。 */
+export const levelName = ({ type, corner }: Pick<Level, 'type' | 'corner'>) =>
+  corner ? LEVEL_NAMES[type].replace('牆角', corner === 'outer' ? '外牆角' : '內牆角') : LEVEL_NAMES[type]
 
 export const DIFFICULTIES: Record<Difficulty, { name: string; zh: string; hint: string; types: LevelType[] }> = {
   1: { name: 'APPRENTICE', zh: '學徒', hint: '牆角斜接，或斜口加一個方榫', types: ['A', 'I'] },
-  2: { name: 'CRAFTSMAN', zh: '工匠', hint: '斜榫、三角榫、梯形榫與牆角', types: ['B', 'C', 'E', 'I'] },
-  3: { name: 'SPECIALIST', zh: '專家', hint: '鳩尾榫與圓弧榫，木條需自行轉正', types: ['D', 'E', 'F', 'J'] },
-  4: { name: 'EXPERT', zh: '大師傅', hint: '鳩尾、圓弧，或一次兩個榫頭', types: ['D', 'F', 'G', 'J'] },
+  2: { name: 'CRAFTSMAN', zh: '工匠', hint: '斜榫、三角榫、梯形榫，或繞過管線的牆角', types: ['B', 'C', 'E', 'I', 'K'] },
+  3: { name: 'SPECIALIST', zh: '專家', hint: '鳩尾榫與圓弧榫，木條需自行轉正', types: ['D', 'E', 'F', 'J', 'K'] },
+  4: { name: 'EXPERT', zh: '大師傅', hint: '鳩尾、圓弧，或一次兩個榫頭', types: ['D', 'F', 'G', 'J', 'K'] },
   5: { name: 'MASTER', zh: '宗師', hint: '圓弧與異形榫頭並用的複合接合', types: ['H'] },
 }
 
 /** 某片木條裁切後應有的形狀。僅供引擎內部評分。 */
-export interface Zone { region: Region; board: number }
+export interface Zone {
+  region: Region
+  board: number
+  /** 這片木條接合端的完整切線；有管線時包含繞過管線的半圓。 */
+  cut: Curve[]
+}
 
 /** 未裁切的木條；局部 x 軸沿木條長邊。 */
 export interface Board {
@@ -41,15 +52,19 @@ export interface Level {
   rejected: number
   /** 兩片合併後的外框。 */
   outline: Curve[]
-  /** 兩片之間的接合線。 */
+  /** 兩片實際相接的線；有管線時於管線處中斷。 */
   joint: Curve[]
-  /** 放樣圖上所有可見的線：外框與接合線。 */
+  /** 從接縫中間穿過的管線（整圓）。 */
+  pipe?: Arc
+  /** 放樣圖上所有可見的線：外框、接合線與管線輪廓。 */
   edges: Curve[]
   vertices: Vec[]
   target: Region
   /** 依序為左片、右片。 */
   zones: Zone[]
   boards: Board[]
+  /** 僅牆角關卡才有。 */
+  corner?: Corner
   /** 牆角關卡中，木條所靠的左右兩面牆；純粹作為場景，不參與評分。 */
   walls: Region[]
 }

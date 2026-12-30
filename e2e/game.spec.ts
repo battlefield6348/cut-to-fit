@@ -119,12 +119,16 @@ function shiftTo(level: Level, i: number): Vec {
   return add(pose.pos, toWorld(frame, sub(bounds(region.flat()).max, need.max)))
 }
 
-for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
+for (const [name, type, corner] of [['榫接', 'A', undefined], ['外牆角斜接', 'I', 'outer'], ['內牆角斜接', 'I', 'inner']] as const) {
+  const shot = (step: string) => ({ path: `test-results/${type}${corner ? `-${corner}` : ''}-${step}.png` })
   test(`${name}：以滑鼠切好左右兩片、合併並提交，取得 S`, async ({ page }) => {
     test.setTimeout(120_000) // 沒有 GPU 時，每個滑鼠事件都要等軟體繪圖
-    const seed = Array.from({ length: 50 }, (_, i) => `E2E${i}`).find((s) => generateLevel({ difficulty: 1, seed: s }).type === type)!
+    const seed = Array.from({ length: 50 }, (_, i) => `E2E${i}`).find((s) => {
+      const found = generateLevel({ difficulty: 1, seed: s })
+      return found.type === type && found.corner === corner
+    })!
     const { level, player } = await Player.open(page, seed)
-    await page.screenshot({ path: `test-results/${type}-start.png` })
+    await page.screenshot(shot('start'))
     const start = pointAt(level.joint[0], 0)
     const inside: Vec[] = []
 
@@ -149,12 +153,12 @@ for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
         box.min.x + ((k % 30) / 30) * (box.max.x - box.min.x), box.min.y + (Math.floor(k / 30) / 30) * (box.max.y - box.min.y)))
       inside.push(grid.filter((p) => contains(level.zones[i].region, p)).reduce((p, q) => (boundaryDistance(own, q) > boundaryDistance(own, p) ? q : p)))
     }
-    await page.screenshot({ path: `test-results/${type}-drawn.png` })
+    await page.screenshot(shot('drawn'))
 
     await player.pick('裁切')
     await expect(page.getByRole('button', { name: '確認裁切' })).toBeDisabled()
     for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)))
-    await page.screenshot({ path: `test-results/${type}-faces.png` })
+    await page.screenshot(shot('faces'))
     await player.pick('確認裁切')
     // 榫接先自行擺好再提交；牆角切完直接提交
     if (type === 'A') {
@@ -166,11 +170,11 @@ for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
     await player.pick('提交')
     for (const n of [1, 2]) {
       await page.waitForTimeout(500)
-      await page.screenshot({ path: `test-results/${type}-merging-${n}.png` })
+      await page.screenshot(shot(`merging-${n}`))
     }
     await expect(page.locator('.grade')).toHaveText('S')
     await page.waitForTimeout(500)
-    await page.screenshot({ path: `test-results/${type}-result.png` })
+    await page.screenshot(shot('result'))
     await player.pick('下一關')
     await expect(page.locator('.result')).toHaveCount(0)
   })

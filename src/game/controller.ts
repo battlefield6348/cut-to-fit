@@ -131,7 +131,7 @@ const startArc = (c: Compass): Drag => ({ kind: 'arc', arc: { t: 'arc', c: c.nee
 
 function startTrace(c: Compass): Drag {
   const { level } = get()
-  const loops = [level.joint, level.outline]
+  const loops = [...level.zones.map((z) => z.cut), level.outline]
   const best = loops.map((loop) => ({ loop, ...locate(loop, c.needle) })).reduce((a, b) => (b.d < a.d ? b : a))
   if (best.d > cm(SNAP_PX) || !snapSet(level, get().doc).visible(c.needle)) {
     toast('轉印前，請先把圓規的針腳放在看得見的放樣圖輪廓上。')
