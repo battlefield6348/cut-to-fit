@@ -82,8 +82,9 @@ const pieceCenter = (piece: Piece): Vec => {
 // ── 指標事件（皆為世界座標） ──────────────────────
 
 export function pointerDown(p: Vec, mods: Modifiers = { shift: false }) {
-  const { tool, faces, outcome } = get()
-  if (outcome) drag = { kind: 'pan' }
+  const { tool, faces, outcome, merging } = get()
+  if (merging) drag = { kind: 'tap' }
+  else if (outcome) drag = { kind: 'pan' }
   else if (faces) {
     toggleFace(p)
     drag = { kind: 'tap' }

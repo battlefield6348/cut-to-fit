@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { drawFullCircle } from '../game/controller'
 import {
-  beginCut, cancelCut, canConfirmCut, clearDrawing, confirmCut, redo, resetView, selectTool, setCompassMode, setPencilMode, submit, undo, useGame,
+  beginCut, cancelCut, canConfirmCut, canMerge, clearDrawing, confirmCut, merge, redo, resetView, selectTool, setCompassMode, setPencilMode, submit, undo, useGame,
   type CompassMode, type PencilMode, type Tool,
 } from '../game/store'
 import { icons } from './icons'
@@ -36,7 +36,8 @@ function Modes<T extends string>({ label, modes, value, onPick }: { label: strin
 }
 
 function ContextBar() {
-  const { tool, pencilMode, compassMode, faces, outcome } = useGame()
+  const { tool, pencilMode, compassMode, faces, outcome, merging, level, doc } = useGame()
+  if (merging) return <Context hint="合併中…" />
   if (outcome) return <Context hint="紅色為缺口，藍色為多餘材料；可拖曳與縮放檢視細節" />
   if (faces) {
     return (
@@ -48,6 +49,14 @@ function ContextBar() {
   }
   switch (tool) {
     case 'hand':
+      if (canMerge({ level, doc })) {
+        return (
+          <Context hint="兩片都切過了：合併看看接縫，也可以繼續修或自己拖到中間">
+            <button className="primary" onClick={merge}>合併</button>
+            <button onClick={resetView}>重置視野</button>
+          </Context>
+        )
+      }
       return (
         <Context hint="拖曳材料移動，點選後可用上方圓鈕旋轉；拖曳空白處平移">
           <button onClick={resetView}>重置視野</button>
@@ -77,8 +86,8 @@ const Context = ({ hint, children }: { hint: string; children?: ReactNode }) => 
 )
 
 export function Toolbar() {
-  const { tool, past, future, faces, outcome } = useGame()
-  const locked = faces !== null || outcome !== null
+  const { tool, past, future, faces, outcome, merging } = useGame()
+  const locked = merging || faces !== null || outcome !== null
   return (
     <footer className="dock">
       <ContextBar />

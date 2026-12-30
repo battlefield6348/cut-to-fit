@@ -4,7 +4,7 @@ import { pointAt, transform, type Arc, type Curve } from '../../src/geometry/pri
 import { boundaryDistance, bounds, contains, corners, edges, transformRegion } from '../../src/geometry/region'
 import { add, angleOf, dist, lerp, polar, sub, toLocal, toWorld, vec, wrapAngle, type Vec } from '../../src/geometry/vec'
 import { drawFullCircle, pointerDown, pointerMove, pointerUp, rotateHandle } from '../../src/game/controller'
-import { beginCut, confirmCut, selectTool, setCompassMode, setPencilMode, setViewport, submit, toggleFace, useGame, zoomAt } from '../../src/game/store'
+import { beginCut, canMerge, confirmCut, finishMerge, merge, selectTool, setCompassMode, setPencilMode, setViewport, submit, toggleFace, useGame, zoomAt } from '../../src/game/store'
 import type { Zone } from '../../src/level/types'
 import { compassTip } from '../../src/tools/compass'
 import { pickStroke } from '../../src/tools/drawing'
@@ -191,11 +191,14 @@ function buildZone(zone: Zone) {
   expect(game().faces, '裁切線應能分割材料').not.toBeNull()
   toggleFace(add(insidePoint(zone), shift))
   confirmCut()
+}
+
+function dragHome(zone: Zone) {
   const piece = game().doc.pieces.find((p) => p.board === zone.board)!
-  const grab = toWorld(piece.pose, insidePoint({ board: 0, region: piece.region }))
+  const held = insidePoint({ board: 0, region: piece.region })
   putToolsAway()
   // 靠近即可，最後由角對角吸附就位
-  dragTo(grab, sub(grab, add(shift, vec(0.02, -0.015))))
+  dragTo(toWorld(piece.pose, held), add(toWorld(game().level.boards[zone.board].home, held), vec(0.02, -0.015)))
 }
 
 function copyArc(arc: Arc, from: Vec) {
@@ -221,9 +224,17 @@ function insidePoint({ region }: Zone): Vec {
   return best
 }
 
-export function solve() {
+/** by：自行拖到中間後提交，或按「合併」。 */
+export function solve(by: 'drag' | 'merge' = 'drag') {
   zoomIn()
   game().level.zones.forEach(buildZone)
-  submit()
+  if (by === 'drag') {
+    game().level.zones.forEach(dragHome)
+    submit()
+  } else {
+    expect(canMerge(game())).toBe(true)
+    merge()
+    finishMerge()
+  }
   return game().outcome!
 }

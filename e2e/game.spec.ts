@@ -156,12 +156,20 @@ for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
     for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)))
     await page.screenshot({ path: `test-results/${type}-faces.png` })
     await player.pick('確認裁切')
-    const box = worldBox(level)
-    await player.clearTools(vec(-7, box.max.y - 1), vec(9, box.max.y))
-    await player.pick('移動')
-    for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)), add(inside[i], vec(0.1, 0.08)))
-    await page.screenshot({ path: `test-results/${type}-joined.png` })
-    await player.pick('提交')
+    if (type === 'I') {
+      await player.pick('合併')
+      for (const ms of [600, 500]) {
+        await page.waitForTimeout(ms)
+        await page.screenshot({ path: `test-results/${type}-merging-${ms}.png` })
+      }
+    } else {
+      const box = worldBox(level)
+      await player.clearTools(vec(-7, box.max.y - 1), vec(9, box.max.y))
+      await player.pick('移動')
+      for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)), add(inside[i], vec(0.1, 0.08)))
+      await page.screenshot({ path: `test-results/${type}-joined.png` })
+      await player.pick('提交')
+    }
     await expect(page.locator('.grade')).toHaveText('S')
     await page.waitForTimeout(500)
     await page.screenshot({ path: `test-results/${type}-result.png` })

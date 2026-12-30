@@ -3,10 +3,10 @@ import type { Arc } from '../../src/geometry/primitives'
 import { area } from '../../src/geometry/region'
 import { add, dist, lerp, toWorld, vec, type Vec } from '../../src/geometry/vec'
 import { pointerDown, pointerMove, pointerUp } from '../../src/game/controller'
-import { beginCut, clearDrawing, confirmCut, redo, resetLevel, resetView, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
+import { beginCut, clearDrawing, confirmCut, finishMerge, merge, redo, resetLevel, resetView, resumeWork, selectTool, setCompassMode, setPencilMode, setViewport, startFromCode, startLevel, submit, toggleFace, undo, updateSettings } from '../../src/game/store'
 import { compassTip } from '../../src/tools/compass'
 import { edgePoint } from '../../src/tools/ruler'
-import { alignRuler, click, dragTo, game, moveCompass, moveRulerTo, openCompass, ruleLine, sweep, zoomIn } from './artisan'
+import { alignRuler, click, dragTo, game, moveCompass, moveRulerTo, openCompass, ruleLine, solve, sweep, zoomIn } from './artisan'
 
 const board = () => game().doc.pieces[0]
 const onBoard = (x: number, y: number) => toWorld(board().pose, vec(x, y))
@@ -130,6 +130,25 @@ describe('裁切', () => {
     expect(Math.abs((cut.geom as Arc).sweep)).toBeCloseTo(Math.PI, 6)
     click(onBoard(0, 1.2))
     expect(board().strokes.some((s) => s.kind === 'cut')).toBe(false)
+  })
+})
+
+describe('合併', () => {
+  it('兩片都切過才能合併；合併期間鎖定操作，復原可回到合併前', () => {
+    merge()
+    expect(game().merging, '尚未裁切').toBe(false)
+    solve('merge')
+    expect(game().outcome!.grade).toBe('S')
+    resumeWork()
+    undo()
+    const before = game().doc
+    merge()
+    undo()
+    expect(game().merging).toBe(true)
+    expect(game().doc).not.toBe(before)
+    resetLevel()
+    finishMerge()
+    expect(game().outcome, '重置後不應再評分').toBeNull()
   })
 })
 

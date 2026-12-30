@@ -1,6 +1,6 @@
 import { flattenLoop, line, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
 import { bounds, makeRegion, transformRegion } from '../geometry/region'
-import { add, angleOf, dist, scale, toLocal, vec, type Pose, type Vec } from '../geometry/vec'
+import { add, angleOf, dist, scale, toLocal, toWorld, vec, type Pose, type Vec } from '../geometry/vec'
 import { createRng, type Rng } from './rng'
 import { makeJoint, type TenonShape } from './shapes'
 import { DIFFICULTIES, type Board, type Difficulty, type Level, type LevelType } from './types'
@@ -140,9 +140,11 @@ interface Plank { region: Vec[][]; axis: number; spare: number }
 function makeBoard(rng: Rng, { region, axis, spare }: Plank, tilt: number): Board {
   const { min, max } = bounds(region.flat().map((p) => toLocal({ pos: vec(0, 0), rot: axis }, p)))
   const [hl, hw] = [(max.x - min.x + spare) / 2, (max.y - min.y) / 2]
+  const home: Pose = { pos: toWorld({ pos: vec(0, 0), rot: axis }, vec(max.x - hl, (min.y + max.y) / 2)), rot: axis }
   return {
     region: makeRegion([vec(-hl, -hw), vec(hl, -hw), vec(hl, hw), vec(-hl, hw)]),
     pose: { pos: vec(0, 0), rot: axis + rng.range(-tilt, tilt) },
+    home,
   }
 }
 
@@ -164,7 +166,7 @@ function arrange<T extends Pick<Level, 'outline' | 'joint' | 'edges' | 'vertices
     boards: s.boards.map((b, i) => {
       // 木條對稱於自身中心，外接框半寬即為所需距離
       const halfWidth = bounds(transformRegion(b.region, { pos: vec(0, 0), rot: b.pose.rot }).flat()).max.x
-      return { ...b, pose: { ...b.pose, pos: vec((i ? 1 : -1) * (reach + halfWidth), 0) } }
+      return { ...b, home: { ...b.home, pos: add(b.home.pos, shift.pos) }, pose: { ...b.pose, pos: vec((i ? 1 : -1) * (reach + halfWidth), 0) } }
     }),
   }
 }

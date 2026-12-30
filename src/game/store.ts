@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Geom } from '../geometry/primitives'
-import { bounds, contains, transformRegion, type Box, type Region } from '../geometry/region'
+import { area, bounds, contains, intersection, transformRegion, type Box, type Region } from '../geometry/region'
 import { toLocal, vec, type Pose, type Vec } from '../geometry/vec'
 import { generateLevel, parseCode, randomSeed } from '../level/generator'
 import type { Difficulty, Level } from '../level/types'
@@ -42,6 +42,8 @@ export interface GameState {
   selected: number | null
   faces: Face[] | null
   outcome: Outcome | null
+  /** 合併動畫播放中，暫停所有操作。 */
+  merging: boolean
   startedAt: number
   view: View
   viewport: { w: number; h: number }
@@ -86,7 +88,7 @@ function levelState(level: Level, viewport: GameState['viewport']) {
   return {
     level, doc: freshDoc(level), past: [], future: [], ...parkedTools(level),
     tool: 'hand' as Tool, pencilMode: 'aux' as PencilMode, compassMode: 'open' as CompassMode,
-    preview: [], snapMark: null, selected: null, faces: null, outcome: null, startedAt: Date.now(), view: fitView(level, viewport),
+    preview: [], snapMark: null, selected: null, faces: null, outcome: null, merging: false, startedAt: Date.now(), view: fitView(level, viewport),
   }
 }
 
@@ -138,7 +140,7 @@ export function nextLevel() {
 }
 
 export const resetLevel = () => set(levelState(get().level, get().viewport))
-export const openMenu = () => set({ screen: 'menu' })
+export const openMenu = () => set({ screen: 'menu', merging: false })
 
 // ── 作業內容與復原 ─────────────────────────
 
@@ -151,14 +153,14 @@ export function commit(doc: Doc, from = get().doc) {
 }
 
 export function undo() {
-  const { past, future, doc, faces, outcome } = get()
-  if (!past.length || faces || outcome) return
+  const { past, future, doc, faces, outcome, merging } = get()
+  if (!past.length || faces || outcome || merging) return
   set({ doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future], snapMark: null })
 }
 
 export function redo() {
-  const { past, future, doc, faces, outcome } = get()
-  if (!future.length || faces || outcome) return
+  const { past, future, doc, faces, outcome, merging } = get()
+  if (!future.length || faces || outcome || merging) return
   set({ doc: future[0], past: [...past, doc], future: future.slice(1), snapMark: null })
 }
 
@@ -253,6 +255,39 @@ export function confirmCut() {
   commit(applyCut(doc, faces))
   set({ faces: null, tool: 'hand' })
   emit({ type: 'cut', offcuts })
+}
+
+/** 左右兩片都裁切過，才能合併。 */
+export const canMerge = ({ level, doc }: Pick<GameState, 'level' | 'doc'>) => level.boards.every((b, i) => {
+  const mine = doc.pieces.filter((p) => p.board === i)
+  return mine.length > 0 && mine.every((p) => p.region !== b.region)
+})
+
+/** 木條轉半圈後外形相同，玩家可能從另一端下刀；取較符合放樣圖的方向。 */
+function homePose(level: Level, doc: Doc, board: number): Pose {
+  const { home } = level.boards[board]
+  const matched = (pose: Pose) => doc.pieces.filter((p) => p.board === board)
+    .reduce((s, p) => s + area(intersection(level.zones[board].region, transformRegion(p.region, pose))), 0)
+  const turned = { ...home, rot: home.rot + Math.PI }
+  return matched(turned) > matched(home) + 1e-6 ? turned : home
+}
+
+/** 將兩片移到放樣圖上；渲染層播完動畫後呼叫 finishMerge 評分。 */
+export function merge() {
+  const { level, doc, merging, faces, outcome } = get()
+  if (merging || faces || outcome || !canMerge({ level, doc })) return
+  const homes = level.boards.map((_, i) => homePose(level, doc, i))
+  const from = new Map(doc.pieces.map((p) => [p.id, p.pose]))
+  commit({ ...doc, pieces: doc.pieces.map((p) => ({ ...p, pose: homes[p.board] })) })
+  set({ merging: true, tool: 'hand', selected: null, preview: [], snapMark: null, view: fitView(level, get().viewport) })
+  emit({ type: 'merging', from })
+}
+
+export function finishMerge() {
+  if (!get().merging) return
+  set({ merging: false })
+  emit({ type: 'joined' })
+  submit()
 }
 
 const RANK: Record<Grade, number> = { S: 4, A: 3, B: 2, C: 1, D: 0 }

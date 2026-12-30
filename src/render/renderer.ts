@@ -1,10 +1,10 @@
 import { Application, Container, Graphics, TilingSprite } from 'pixi.js'
 import { rotateHandle } from '../game/controller'
 import { onGameEvent, type GameEvent } from '../game/events'
-import { useGame, type GameState } from '../game/store'
+import { finishMerge, useGame, type GameState } from '../game/store'
 import { flatten } from '../geometry/primitives'
 import { bounds, makeRegion, transformRegion, type Region } from '../geometry/region'
-import { add, vec, type Pose, type Vec } from '../geometry/vec'
+import { add, lerp, vec, wrapAngle, type Pose, type Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
 import { arcFrom, drawStroke, fillRegion, px, strokePath, strokeRegion, U } from './draw'
@@ -94,7 +94,7 @@ export class Renderer {
       const active = s.tool === 'compass'
       drawCompass(this.compass, s.compass, active, active && s.compassMode === 'arc', s.view.zoom)
     }
-    if (changed('faces', 'outcome', 'tool')) this.toolLayer.alpha = s.faces || s.outcome ? 0.12 : s.tool === 'hand' ? 0.9 : 1
+    if (changed('faces', 'outcome', 'tool', 'merging')) this.toolLayer.alpha = s.faces || s.outcome || s.merging ? 0.12 : s.tool === 'hand' ? 0.9 : 1
     if (changed('faces', 'outcome', 'doc', 'selected') || zoomed) this.drawOverlay(s)
     if (changed('preview', 'snapMark', 'pencilMode') || zoomed) this.drawPreview(s)
   }
@@ -219,6 +219,7 @@ export class Renderer {
   // ── 動畫 ─────────────────────────────
 
   private onEvent(e: GameEvent) {
+    if (e.type === 'merging') return reducedMotion() ? finishMerge() : this.mergePieces(e.from)
     if (reducedMotion()) return
     if (e.type === 'cut') e.offcuts.forEach((o) => this.dropOffcut(o.region, o.board))
     if (e.type === 'submitted' && e.grade === 'S') this.glow(useGame.getState().level.target)
@@ -233,6 +234,31 @@ export class Renderer {
       done()
       return false
     })
+  }
+
+  /** 左片從左、右片從右：先退到兩側並轉正，再滑向中間咬合。 */
+  private mergePieces(from: Map<number, Pose>) {
+    const { doc } = useGame.getState()
+    const APART = 6
+    const TURN = 0.4
+    const moves = doc.pieces.flatMap((p) => {
+      const start = from.get(p.id)
+      return start ? [{ id: p.id, start, home: p.pose, side: add(p.pose.pos, vec(p.board ? APART : -APART, 0)) }] : []
+    })
+    this.animate(1500, (t) => {
+      if (!useGame.getState().merging) return // 途中重置或離開關卡
+      const align = Math.min(1, t / TURN)
+      const settle = align * align * (3 - 2 * align)
+      const slide = Math.max(0, (t - TURN) / (1 - TURN)) ** 3
+      for (const { id, start, home, side } of moves) {
+        const view = this.views.get(id)
+        if (!view) continue
+        applyPose(view.root, {
+          pos: slide ? lerp(side, home.pos, slide) : lerp(start.pos, side, settle),
+          rot: start.rot + wrapAngle(home.rot - start.rot) * settle,
+        })
+      }
+    }, finishMerge)
   }
 
   private dropOffcut(region: Region, board: number) {

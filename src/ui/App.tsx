@@ -56,7 +56,7 @@ function useShortcuts() {
       } else if (key === 'escape') {
         if (s.faces) cancelCut()
         else pointerCancel()
-      } else if (TOOL_KEYS[key] && !s.faces && !s.outcome) selectTool(TOOL_KEYS[key])
+      } else if (TOOL_KEYS[key] && !s.faces && !s.outcome && !s.merging) selectTool(TOOL_KEYS[key])
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)

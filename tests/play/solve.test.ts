@@ -7,14 +7,14 @@ import { game, solve } from './artisan'
 const SEEDS = Array.from({ length: 40 }, (_, i) => `PLAY${i}`)
 
 describe('以直尺、圓規、鉛筆實際操作解題', () => {
-  it.each([1, 2, 3, 4, 5] as Difficulty[])('難度 %i 可以取得 S', (difficulty) => {
+  it.each(([1, 2, 3, 4, 5] as Difficulty[]).flatMap((d) => [[d, 'drag'], [d, 'merge']] as const))('難度 %i 以 %s 就位可以取得 S', (difficulty, by) => {
     const failures: string[] = []
     const types = new Set<string>()
     for (const seed of SEEDS) {
       startLevel(difficulty, seed)
       types.add(game().level.type)
       try {
-        const r = solve()
+        const r = solve(by)
         if (r.grade !== 'S') failures.push(`${game().level.code}(${game().level.type}) ${r.grade} ${r.fit.toFixed(2)} 偏差${r.maxDeviation.toFixed(3)}`)
       } catch (e) {
         failures.push(`${game().level.code}(${game().level.type}) ${(e as Error).message.split('\n')[0]}`)

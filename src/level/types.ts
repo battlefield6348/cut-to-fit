@@ -23,7 +23,13 @@ export const DIFFICULTIES: Record<Difficulty, { name: string; zh: string; hint: 
 export interface Zone { region: Region; board: number }
 
 /** 未裁切的木條；局部 x 軸沿木條長邊。 */
-export interface Board { region: Region; pose: Pose }
+export interface Board {
+  region: Region
+  /** 初始擺放。 */
+  pose: Pose
+  /** 合併時的擺放：遠端與長邊對齊放樣圖。裁切不改變局部座標，切完仍適用。 */
+  home: Pose
+}
 
 export interface Level {
   code: string
