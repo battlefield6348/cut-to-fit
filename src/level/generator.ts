@@ -18,6 +18,8 @@ interface Recipe {
   width: [number, number]
   /** 接縫中間有管線穿過，兩片各挖半圓。 */
   pipe?: boolean
+  /** 兩片寬度的倍數範圍；未指定時寬度相近。 */
+  uneven?: [number, number]
   /** 榫口可能在左片，也可能在右片。 */
   mirror: boolean
   /** 原始木條相對放樣圖的最大偏轉（弧度）。 */
@@ -39,6 +41,7 @@ function recipeFor(type: LevelType, d: Difficulty, rng: Rng): Recipe {
     case 'I': return { ...base, layout: 'corner', width: [4.4, 5.4], tenons: [] }
     case 'J': return { ...base, layout: 'corner', width: [5.6, 6.4], tenons: [rng.pick<TenonShape>(['rect', 'slant', 'tri', 'dovetail', 'arc'])] }
     case 'K': return { ...base, layout: 'corner', width: [5.6, 6.4], tenons: [], pipe: true }
+    case 'L': return { ...base, layout: 'corner', width: [5.2, 5.9], tenons: [], uneven: [1.5, 2] }
     case 'H': return { ...wide, tenons: rng.shuffle<TenonShape>(['arc', rng.pick<TenonShape>(['slant', 'tri', 'dovetail'])]) }
   }
 }
@@ -82,11 +85,18 @@ function lapLayout(rng: Rng, recipe: Recipe): Layout {
   }
 }
 
+/** 兩片共用同一道斜口，斜口與木條的夾角越小，木條就越窄；由寬度倍數與牆角反推兩片的方向。 */
+function unevenArms(rng: Rng, times: [number, number]): [number, number] {
+  const [ratio, corner] = [rng.range(...times), rng.range(1.45, 1.75)]
+  const narrow = Math.atan2(Math.sin(corner), ratio + Math.cos(corner))
+  return [Math.PI - narrow, Math.PI - (corner - narrow)]
+}
+
 /** 兩根木條各沿一面牆，在牆角相會；寬度不同時，斜口不會剛好平分夾角。 */
 function cornerLayout(rng: Rng, recipe: Recipe, corner: Corner): Layout {
   const contact = rng.range(...recipe.width)
-  const arm = () => { const phi = rng.range(2.1, 2.45); return vec(Math.sin(phi), Math.cos(phi)) }
-  const [guest, mirrored] = [arm(), arm()]
+  const arm = (phi: number) => vec(Math.sin(phi), Math.cos(phi))
+  const [guest, mirrored] = (recipe.uneven ? unevenArms(rng, recipe.uneven) : [rng.range(2.1, 2.45), rng.range(2.1, 2.45)]).map(arm)
   const host = vec(-mirrored.x, mirrored.y)
   const [reachGuest, reachHost] = [rng.range(5, 6.5), rng.range(5, 6.5)]
   const [inner, outer] = [vec(0, 0), vec(0, contact)]

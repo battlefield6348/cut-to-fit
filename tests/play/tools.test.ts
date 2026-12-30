@@ -293,12 +293,26 @@ describe('合併時的碰撞', () => {
     for (let i = 0; i < 150; i++) {
       startLevel(((i % 4) + 1) as 1, `free${i}`)
       const { type, corner, code } = game().level
-      if (type !== 'I' && type !== 'J') continue
+      if (type !== 'I' && type !== 'J' && type !== 'L') continue
       for (const through of [0, 1]) {
         resetLevel()
         expect(join(runThrough(through)), code).toMatchObject({ grade: 'S', jammed: false })
       }
       seen.add(`${type}${corner}`)
+    }
+    expect(seen.size).toBe(6)
+  })
+
+  it('大小板兩片寬度差 1.5 倍以上，寬的可能在左或在右，內外牆角都有', () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < 150; i++) {
+      startLevel(2, `size${i}`)
+      const { type, corner, boards } = game().level
+      if (type !== 'L') continue
+      const [a, b] = boards.map((x) => bounds(x.region.flat()).max.y)
+      expect(Math.max(a, b) / Math.min(a, b)).toBeGreaterThan(1.49)
+      expect(Math.max(a, b) / Math.min(a, b)).toBeLessThan(2.01)
+      seen.add(`${corner}${a > b}`)
     }
     expect(seen.size).toBe(4)
   })

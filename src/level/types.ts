@@ -2,7 +2,7 @@ import type { Arc, Curve } from '../geometry/primitives'
 import type { Region } from '../geometry/region'
 import type { Pose, Vec } from '../geometry/vec'
 
-export type LevelType = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K'
+export type LevelType = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L'
 /** outer：外牆角，木條包住凸出的牆；inner：內牆角，木條靠在凹進的牆裡。 */
 export type Corner = 'outer' | 'inner'
 export type Difficulty = 1 | 2 | 3 | 4 | 5
@@ -10,7 +10,7 @@ export type Difficulty = 1 | 2 | 3 | 4 | 5
 export const LEVEL_NAMES: Record<LevelType, string> = {
   A: '方榫', B: '斜榫', C: '三角榫', D: '鳩尾榫',
   E: '梯形榫', F: '圓弧榫', G: '雙榫', H: '複合榫',
-  I: '牆角斜接', J: '牆角榫接', K: '牆角管線',
+  I: '牆角斜接', J: '牆角榫接', K: '牆角管線', L: '牆角大小板',
 }
 
 /** 畫面顯示的關卡名稱；牆角關卡區分內外。 */
@@ -19,9 +19,9 @@ export const levelName = ({ type, corner }: Pick<Level, 'type' | 'corner'>) =>
 
 export const DIFFICULTIES: Record<Difficulty, { name: string; zh: string; hint: string; types: LevelType[] }> = {
   1: { name: 'APPRENTICE', zh: '學徒', hint: '牆角斜接，或斜口加一個方榫', types: ['A', 'I'] },
-  2: { name: 'CRAFTSMAN', zh: '工匠', hint: '斜榫、三角榫、梯形榫，或繞過管線的牆角', types: ['B', 'C', 'E', 'I', 'K'] },
-  3: { name: 'SPECIALIST', zh: '專家', hint: '鳩尾榫與圓弧榫，木條需自行轉正', types: ['D', 'E', 'F', 'J', 'K'] },
-  4: { name: 'EXPERT', zh: '大師傅', hint: '鳩尾、圓弧，或一次兩個榫頭', types: ['D', 'F', 'G', 'J', 'K'] },
+  2: { name: 'CRAFTSMAN', zh: '工匠', hint: '斜榫、三角榫、梯形榫，或有管線、大小板的牆角', types: ['B', 'C', 'E', 'I', 'K', 'L'] },
+  3: { name: 'SPECIALIST', zh: '專家', hint: '鳩尾榫與圓弧榫，木條需自行轉正', types: ['D', 'E', 'F', 'J', 'K', 'L'] },
+  4: { name: 'EXPERT', zh: '大師傅', hint: '鳩尾、圓弧，或一次兩個榫頭', types: ['D', 'F', 'G', 'J', 'K', 'L'] },
   5: { name: 'MASTER', zh: '宗師', hint: '圓弧與異形榫頭並用的複合接合', types: ['H'] },
 }
 
