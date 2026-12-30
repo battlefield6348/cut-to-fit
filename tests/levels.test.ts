@@ -31,10 +31,10 @@ describe('隨機關卡', () => {
   it('不合格的場景會被驗證器拒絕', () => {
     const level = generateLevel({ difficulty: 1, seed: 'X' })
     const small = level.boards.map((b) => ({ ...b, region: b.region.map((p) => p.map((v) => ({ x: v.x * 0.5, y: v.y * 0.5 }))) }))
-    expect(validateLevel({ ...level, boards: small })).toContain('材料不足以覆蓋安裝區域')
+    expect(validateLevel({ ...level, boards: small })).toContain('木條不足以切出所需形狀')
     const [a, b, ...rest] = level.outline
     expect(validateLevel({ ...level, outline: [b, a, ...rest] })).not.toEqual([])
-    expect(corners(level.target)).toHaveLength(4)
+    expect(corners(level.target)).toHaveLength(level.outline.length)
   })
 
   it('種子碼解析', () => {

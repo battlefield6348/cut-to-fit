@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { fitView, parkedTools } from '../src/game/store'
+import { fitView, parkedTools, worldBox } from '../src/game/store'
 import { pointAt } from '../src/geometry/primitives'
-import { bounds } from '../src/geometry/region'
-import { add, angleOf, dist, lerp, polar, sub, toWorld, vec, wrapAngle, type Vec } from '../src/geometry/vec'
+import { boundaryDistance, bounds, contains, corners, edges, transformRegion } from '../src/geometry/region'
+import { add, angleOf, dist, lerp, polar, sub, toLocal, toWorld, vec, wrapAngle, type Vec } from '../src/geometry/vec'
 import { generateLevel } from '../src/level/generator'
+import type { Level } from '../src/level/types'
 import { compassHead, compassTip, type Compass } from '../src/tools/compass'
 import { edgePoint, RULER_LENGTH, type Ruler } from '../src/tools/ruler'
 
@@ -15,38 +16,43 @@ class Player {
 
   static async open(page: Page, seed: string) {
     page.on('pageerror', (e) => { throw e })
+    await page.setViewportSize({ width: 1800, height: 1060 })
     await page.addInitScript(() => localStorage.setItem('craftometry', JSON.stringify({ seenHelp: true, settings: { sound: false } })))
     await page.goto(`/?seed=1-${seed}`)
     await workbenchReady(page)
     const box = (await page.locator('.workbench canvas').boundingBox())!
     const level = generateLevel({ difficulty: 1, seed })
     const fitted = fitView(level, { w: box.width, h: box.height })
-    // 縮小視野，讓直尺兩端的把手都在畫面內
-    await page.mouse.move(box.x + 100, box.y + 100)
+    // 以畫面中央縮小視野，讓直尺朝任何方向時兩端把手都在畫布內
+    const mid = { x: Math.round(box.width / 2), y: Math.round(box.height / 2) }
+    await page.mouse.move(box.x + mid.x, box.y + mid.y)
     await page.mouse.wheel(0, 450)
     const zoom = fitted.zoom * Math.exp(-450 * 0.0015)
-    const view = { zoom, x: fitted.x + 100 / fitted.zoom - 100 / zoom, y: fitted.y + 100 / fitted.zoom - 100 / zoom }
+    const view = { zoom, x: fitted.x + mid.x / fitted.zoom - mid.x / zoom, y: fitted.y + mid.y / fitted.zoom - mid.y / zoom }
     const toScreen = (p: Vec) => vec(box.x + (p.x - view.x) * view.zoom, box.y + (p.y - view.y) * view.zoom)
     const { ruler, compass } = parkedTools(level)
     return { level, player: new Player(page, toScreen, ruler, compass) }
   }
 
-  pick = (name: string) => this.page.getByRole('button', { name, exact: true }).click()
+  /** 直接觸發按鈕，不等動畫穩定；作圖動輒上百次切換工具。 */
+  pick = (name: string) => this.page.getByRole('button', { name, exact: true }).dispatchEvent('click')
 
   async drag(from: Vec, ...path: Vec[]) {
     const { mouse } = this.page
     const go = async (p: Vec, steps = 1) => { const s = this.toScreen(p); await mouse.move(s.x, s.y, { steps }) }
+    const at = this.toScreen(from)
+    const onCanvas = await this.page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at)
+    expect(onCanvas, `起點 ${JSON.stringify(at)} 應在畫布上`).toBe('CANVAS')
     await go(from)
     await mouse.down()
     for (const p of path) await go(p, 2)
     await mouse.up()
   }
 
-  /** 先在原地轉向再移動，直尺才不會伸出畫面；最後對準第二點微調。 */
+  /** 先移到第一點再轉向；在原處轉向可能把尺尾甩出畫布。 */
   async alignRuler(a: Vec, b: Vec) {
     await this.pick('直尺')
     const direction = angleOf(sub(b, a))
-    await this.turnRuler(direction)
     const grab = toWorld(this.ruler, vec(7, 1.2))
     await this.drag(grab, add(grab, sub(a, this.ruler.pos)))
     this.ruler = { ...this.ruler, pos: a }
@@ -105,39 +111,64 @@ class Player {
   }
 }
 
-test('以滑鼠完成作圖、裁切、安裝與提交，取得 S', async ({ page }) => {
-  const { level, player } = await Player.open(page, 'E2E')
-  const box = bounds(level.target.flat())
-  const shift = sub(level.boards[0].pose.pos, lerp(box.min, box.max, 0.5))
-  const corners = level.outline.map((c) => pointAt(c, 0))
-  const start = add(corners[0], shift)
+/** 未偏轉的木條：放樣圖平移多少會與木條對齊（遠端與長邊為共同基準）。 */
+function shiftTo(level: Level, i: number): Vec {
+  const { pose, region } = level.boards[i]
+  const frame = { pos: vec(0, 0), rot: pose.rot }
+  const need = bounds(level.zones[i].region.flat().map((p) => toLocal(frame, p)))
+  return add(pose.pos, toWorld(frame, sub(bounds(region.flat()).max, need.max)))
+}
 
-  await player.mark(start)
-  let from = start
-  for (let i = 0; i < corners.length; i++) {
-    const last = i === corners.length - 1
-    const to = last ? start : await player.carry(corners[i], corners[i + 1], from)
-    await player.cutLine(from, to)
-    from = to
-  }
-  await page.screenshot({ path: 'test-results/drawn.png' })
+for (const [name, type] of [['榫接', 'A'], ['牆角斜接', 'I']] as const) {
+  test(`${name}：以滑鼠切好左右兩片、合併並提交，取得 S`, async ({ page }) => {
+    test.setTimeout(120_000) // 沒有 GPU 時，每個滑鼠事件都要等軟體繪圖
+    const seed = Array.from({ length: 50 }, (_, i) => `E2E${i}`).find((s) => generateLevel({ difficulty: 1, seed: s }).type === type)!
+    const { level, player } = await Player.open(page, seed)
+    await page.screenshot({ path: `test-results/${type}-start.png` })
+    const start = pointAt(level.joint[0], 0)
+    const inside: Vec[] = []
 
-  await player.pick('裁切')
-  await expect(page.getByRole('button', { name: '確認裁切' })).toBeDisabled()
-  const center = lerp(box.min, box.max, 0.5)
-  await player.drag(add(center, shift))
-  await page.screenshot({ path: 'test-results/faces.png' })
-  await player.pick('確認裁切')
-  await player.clearTools(vec(0, 6.5), vec(8, 6))
-  await player.pick('移動')
-  await player.drag(add(center, shift), add(center, vec(0.1, 0.08)))
-  await player.pick('提交')
-  await expect(page.locator('.grade')).toHaveText('S')
-  await page.waitForTimeout(500)
-  await page.screenshot({ path: 'test-results/result.png' })
-  await player.pick('下一關')
-  await expect(page.locator('.result')).toHaveCount(0)
-})
+    for (const i of [0, 1]) {
+      const shift = shiftTo(level, i)
+      const own = edges(level.zones[i].region)
+      const board = level.boards[i]
+      const rim = edges(transformRegion(board.region, board.pose))
+      const ends = corners(transformRegion(board.region, board.pose))
+      const origin = level.vertices.find((v) => dist(v, start) > 0.5 && ends.some((c) => dist(c, add(v, shift)) < 1e-3))!
+      let from = await player.carry(origin, start, add(origin, shift))
+      for (const c of level.joint) {
+        const [a, b] = [pointAt(c, 0), pointAt(c, 1)]
+        const to = await player.carry(a, b, from)
+        // 榫口木條的側邊本來就是接合面，不必下刀
+        if (boundaryDistance(rim, lerp(from, to, 0.5)) > 1e-3) await player.cutLine(from, to)
+        from = to
+      }
+      // 保留區中離邊界最遠的點，方便點選與拖曳
+      const box = bounds(level.zones[i].region.flat())
+      const grid = Array.from({ length: 900 }, (_, k) => vec(
+        box.min.x + ((k % 30) / 30) * (box.max.x - box.min.x), box.min.y + (Math.floor(k / 30) / 30) * (box.max.y - box.min.y)))
+      inside.push(grid.filter((p) => contains(level.zones[i].region, p)).reduce((p, q) => (boundaryDistance(own, q) > boundaryDistance(own, p) ? q : p)))
+    }
+    await page.screenshot({ path: `test-results/${type}-drawn.png` })
+
+    await player.pick('裁切')
+    await expect(page.getByRole('button', { name: '確認裁切' })).toBeDisabled()
+    for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)))
+    await page.screenshot({ path: `test-results/${type}-faces.png` })
+    await player.pick('確認裁切')
+    const box = worldBox(level)
+    await player.clearTools(vec(-7, box.max.y - 1), vec(9, box.max.y))
+    await player.pick('移動')
+    for (const i of [0, 1]) await player.drag(add(inside[i], shiftTo(level, i)), add(inside[i], vec(0.1, 0.08)))
+    await page.screenshot({ path: `test-results/${type}-joined.png` })
+    await player.pick('提交')
+    await expect(page.locator('.grade')).toHaveText('S')
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: `test-results/${type}-result.png` })
+    await player.pick('下一關')
+    await expect(page.locator('.result')).toHaveCount(0)
+  })
+}
 
 test('種子碼：輸入、網址同步與重新整理後重現', async ({ page }) => {
   await page.goto('/')

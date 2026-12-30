@@ -59,10 +59,10 @@ const freshDoc = (level: Level): Doc => ({
 
 const TOOL_SHELF = 0.8
 
-/** 場景、材料與工具初始擺放的整體範圍。 */
+/** 放樣圖、木條與工具初始擺放的整體範圍。 */
 export function worldBox(level: Level): Box {
   const boards = level.boards.flatMap((b) => transformRegion(b.region, b.pose).flat())
-  const box = bounds([...level.walls.flat(), ...level.target.flat(), ...boards])
+  const box = bounds([...level.target.flat(), ...level.walls.flat(2), ...boards])
   return { min: box.min, max: vec(box.max.x, box.max.y + TOOL_SHELF + RULER_WIDTH) }
 }
 

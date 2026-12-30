@@ -21,11 +21,10 @@ export function ResultPanel({ outcome }: { outcome: Outcome }) {
       <div className={`grade grade-${outcome.grade}`}>{outcome.grade}</div>
       <p className="fit">{outcome.fit.toFixed(2)}<small>% 契合度</small></p>
       <p className="comment">
-        {outcome.installed ? COMMENTS[outcome.grade] : '尚有安裝區域沒有放上對應的材料'}
+        {outcome.installed ? COMMENTS[outcome.grade] : '左右兩片都要放到中間合併'}
         {outcome.record && <em>新紀錄</em>}
       </p>
-      {outcome.collisionArea > 0.3 && <p className="warn">材料與牆體或障礙物重疊</p>}
-      {outcome.overlapArea > 0.3 && <p className="warn">材料彼此重疊</p>}
+      {outcome.overlapArea > 0.3 && <p className="warn">左右兩片互相重疊</p>}
       <p className="legend"><i className="gap" />缺口<i className="excess" />多餘</p>
       <dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       <div className="actions">

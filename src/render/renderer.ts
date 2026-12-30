@@ -2,8 +2,8 @@ import { Application, Container, Graphics, TilingSprite } from 'pixi.js'
 import { rotateHandle } from '../game/controller'
 import { onGameEvent, type GameEvent } from '../game/events'
 import { useGame, type GameState } from '../game/store'
-import { flatten, flattenLoop } from '../geometry/primitives'
-import { bounds, difference, makeRegion, transformRegion, type Region } from '../geometry/region'
+import { flatten } from '../geometry/primitives'
+import { bounds, makeRegion, transformRegion, type Region } from '../geometry/region'
 import { add, vec, type Pose, type Vec } from '../geometry/vec'
 import type { Level } from '../level/types'
 import type { Piece } from '../tools/drawing'
@@ -112,23 +112,13 @@ export class Renderer {
     this.scene.removeChildren().forEach((c) => c.destroy())
     const g = new Graphics()
     this.scene.addChild(g)
-    for (const [i, z] of level.zones.entries()) {
-      fillRegion(g, z.region, { texture: this.textures.floor, color: level.zones.length > 1 && i === 1 ? 0xe2c4a4 : 0xffffff })
+    // 左右兩面牆，受光不同
+    for (const [i, w] of level.walls.entries()) {
+      fillRegion(g, w, { color: i ? 0xc3cacb : 0xf4f0ec })
+      strokeRegion(g, w, { width: 1.5, color: 0x8d8f8e })
     }
-    // 牆影：落在地面與工作桌上
-    for (let i = 5; i > 0; i--) fillRegion(g, shifted(level.solids, i * 0.07, i * 0.09), { color: 0x2b2017, alpha: 0.07 })
-    fillRegion(g, level.walls, { texture: this.textures.wall })
-    strokeRegion(g, level.walls, { width: 2, color: 0x262426 })
-    const lit = difference(level.walls, shifted(level.walls, 0.06, 0.08))
-    fillRegion(g, lit, { color: 0xffffff, alpha: 0.18 })
-
-    for (const [ring] of level.obstacles) {
-      if (ring.t !== 'arc') continue
-      const [x, y, r] = [px(ring.c.x), px(ring.c.y), px(ring.r)]
-      g.poly(flattenLoop([ring]).flatMap((p) => [px(p.x), px(p.y)])).fill({ texture: this.textures.wall, color: 0xd9d9d9, textureSpace: 'global' }).stroke({ width: 2, color: 0x262426 })
-      g.circle(x, y, r * 0.72).fill(0x2f2d2f).stroke({ width: 1.5, color: 0x1d1b1d })
-      arcFrom(g, x, y, r * 0.86, Math.PI * 0.95, Math.PI * 1.6).stroke({ width: r * 0.12, color: 0xffffff, alpha: 0.22, cap: 'round' })
-    }
+    // 合併位置的放樣圖：左右兩片以深淺區分
+    for (const z of level.zones) fillRegion(g, z.region, { texture: this.textures.floor, color: z.board ? 0xe2c4a4 : 0xffffff })
     for (const c of level.outline) strokePath(g, flatten(c), { width: 1.6, color: 0x3c342c, alpha: 0.75 })
     for (const c of level.joint) strokePath(g, flatten(c), { width: 2, color: 0x7a4a26, alpha: 0.9 })
   }

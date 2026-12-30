@@ -79,7 +79,7 @@ export function pointAtLength(loop: Curve[], s: number): Vec {
 
 const MAX_STEP = 1.5
 
-/** 沿輪廓推進；單次位移過大（例如跨到對面牆）時忽略。 */
+/** 沿輪廓推進；單次位移過大（例如跨到對側輪廓）時忽略。 */
 export function advanceTrace(t: Trace, pointer: Vec): Trace {
   const L = total(t.loop)
   const { s } = locate(t.loop, pointer)

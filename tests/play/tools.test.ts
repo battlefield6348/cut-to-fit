@@ -24,12 +24,12 @@ beforeEach(() => {
 })
 
 describe('直尺與鉛筆', () => {
-  it('沿直尺畫出的線精確通過兩個牆角，平移後保持平行', () => {
+  it('沿直尺畫出的線精確通過兩個轉角，平移後保持平行', () => {
     const [a, b] = game().level.vertices
     alignRuler(a, b)
     ruleLine(a, b, 'aux')
-    const wall = game().doc.bench.at(-1)!.geom
-    expect(wall).toMatchObject({ t: 'line' })
+    const edge = game().doc.bench.at(-1)!.geom
+    expect(edge).toMatchObject({ t: 'line' })
     const { rot } = game().ruler
     moveRulerTo(onBoard(-2, 0))
     expect(game().ruler.rot).toBe(rot)
@@ -64,11 +64,11 @@ describe('圓規', () => {
   })
 
   it('畫弧保留圓弧參數，掃滿一圈成為整圓', () => {
-    openCompass(onBoard(0, 0), onBoard(2, 0))
+    openCompass(onBoard(0, 0), onBoard(1.2, 0))
     sweep(1.2)
     const arc = board().strokes.at(-1)!.geom as Arc
     expect(arc.t).toBe('arc')
-    expect(arc.r).toBeCloseTo(2, 9)
+    expect(arc.r).toBeCloseTo(1.2, 9)
     expect(Math.abs(arc.sweep)).toBeCloseTo(1.2, 6)
     sweep(7)
     expect(Math.abs((board().strokes.at(-1)!.geom as Arc).sweep)).toBeCloseTo(Math.PI * 2, 9)
@@ -102,11 +102,11 @@ describe('裁切', () => {
     expect(game().faces!.reduce((s, f) => s + area(f.region), 0)).toBeCloseTo(total, 3)
     confirmCut()
     expect(game().faces, '未選擇保留區域時不可裁切').toHaveLength(2)
-    toggleFace(onBoard(0, 3))
+    toggleFace(onBoard(0, -0.5))
     const kept = area(game().faces!.find((f) => f.keep)!.region)
     confirmCut()
-    expect(game().doc.pieces).toHaveLength(1)
-    expect(area(board().region)).toBeCloseTo(kept, 9)
+    expect(game().doc.pieces, '另一片不受影響').toHaveLength(2)
+    expect(area(game().doc.pieces.find((p) => p.board === 0)!.region)).toBeCloseTo(kept, 9)
     expect(kept).toBeLessThan(total)
   })
 
@@ -118,17 +118,17 @@ describe('裁切', () => {
   })
 
   it('指定裁切只選取相鄰交點之間的線段，再點一次取消', () => {
-    openCompass(onBoard(0, 0), onBoard(2, 0))
+    openCompass(onBoard(0, 0), onBoard(1.2, 0))
     sweep(7)
     alignRuler(onBoard(-3, 0), onBoard(3, 0))
     ruleLine(onBoard(-3, 0), onBoard(3, 0), 'aux')
     selectTool('pencil')
     setPencilMode('assign')
-    click(onBoard(0, 2))
+    click(onBoard(0, 1.2))
     const cut = board().strokes.at(-1)!
     expect(cut.kind).toBe('cut')
     expect(Math.abs((cut.geom as Arc).sweep)).toBeCloseTo(Math.PI, 6)
-    click(onBoard(0, 2))
+    click(onBoard(0, 1.2))
     expect(board().strokes.some((s) => s.kind === 'cut')).toBe(false)
   })
 })
@@ -166,11 +166,11 @@ describe('流程', () => {
   })
 
   it('吸附不會洩漏圓心', () => {
-    startLevel(3, 'x')
-    for (let i = 0; !game().level.obstacles.length; i++) startLevel(3, `pipe${i}`)
+    const arcOf = () => game().level.joint.find((c): c is Arc => c.t === 'arc')
+    for (let i = 0; !arcOf(); i++) startLevel(3, `arc${i}`)
     zoomIn()
-    const pipe = game().level.obstacles[0][0] as Arc
-    const near = add(pipe.c, vec(0.01, 0))
+    const arc = arcOf()!
+    const near = add(arc.c, vec(0.01, 0))
     selectTool('pencil')
     pointerDown(near)
     pointerMove(near, vec(0, 0))

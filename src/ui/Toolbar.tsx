@@ -16,7 +16,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
 const COMPASS_MODES: Record<CompassMode, [label: string, hint: string]> = {
   open: ['開口', '拖曳綠圈針腳移動圓規，拖曳紅圈筆腳調整開口'],
   arc: ['畫弧', '從圓周任一處拖曳畫弧；移動圓規時開口不變'],
-  trace: ['輪廓轉印', '針腳放在牆面或障礙物邊緣，拖曳筆腳沿輪廓移動'],
+  trace: ['輪廓轉印', '針腳放在放樣圖的線上，拖曳筆腳沿輪廓移動'],
 }
 const PENCIL_MODES: Record<PencilMode, [label: string, hint: string]> = {
   aux: ['輔助線', '沿直尺邊緣拖曳畫直線，點一下標記定位點'],

@@ -34,7 +34,7 @@ export function snapMove(piece: Piece, pos: Vec, anchors: Anchors, tol: number):
   const slid = { ...pose, pos: add(pos, first.shift) }
   const second = flushShift(piece, slid, anchors.lines, tol, first.dir)
   if (!second) return { pose: slid, pin: null }
-  // 第二次位移需沿第一面牆滑動，才不會破壞已貼齊的邊
+  // 第二次位移需沿第一條邊滑動，才不會破壞已貼齊的邊
   const slide = scale(first.dir, dot(second.shift, second.shift) / dot(second.shift, first.dir))
   return { pose: { ...slid, pos: add(slid.pos, slide) }, pin: null }
 }
@@ -80,7 +80,7 @@ function flushShift(piece: Piece, pose: Pose, lines: Line[], tol: number, used: 
 
 const ROTATE_SNAP = 0.035 // 約 2°
 
-/** 繞 pivot 旋轉材料；任一長邊與牆邊或水平垂直方向接近平行時對齊。 */
+/** 繞 pivot 旋轉材料；任一長邊與放樣線或水平垂直方向接近平行時對齊。 */
 export function snapRotate(piece: Piece, pivot: Vec, turn: number, anchors: Anchors, snap: boolean): Pose {
   let adjust = 0
   if (snap) {

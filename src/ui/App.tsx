@@ -17,7 +17,7 @@ function Workbench() {
     const el = host.current!
     // 每次掛載使用新的 canvas：WebGL context 釋放後無法重用
     const canvas = document.createElement('canvas')
-    canvas.setAttribute('aria-label', '施工場景與材料工作區')
+    canvas.setAttribute('aria-label', '放樣圖與左右木條工作區')
     el.append(canvas)
     let dispose = () => {}
     let cancelled = false

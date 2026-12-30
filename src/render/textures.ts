@@ -52,7 +52,6 @@ export const createTextures = () => ({
   bench: wood('#e6d3b8', '#b8946a', 34, 0.22),
   boards: [wood('#e3b877', '#a9713a', 46, 0.4), wood('#c08a5a', '#6f4526', 46, 0.45)],
   floor: speckle('#e2ddd2', '#ffffff', '#a59d8e', 5000, 0.28),
-  wall: speckle('#565355', '#7a7678', '#2f2d2f', 6000, 0.3),
 })
 
 export type Textures = ReturnType<typeof createTextures>

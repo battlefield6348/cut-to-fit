@@ -1,191 +1,171 @@
-import { circle, flattenLoop, line, nearestOn, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
-import { bounds, contains, difference, makeRegion, offset, transformRegion, union, type Region } from '../geometry/region'
-import { add, dist, lerp, norm, perp, scale, sub, vec, type Pose, type Vec } from '../geometry/vec'
+import { flattenLoop, line, pointAt, reverseCurve, transform, type Curve } from '../geometry/primitives'
+import { bounds, makeRegion, transformRegion } from '../geometry/region'
+import { add, angleOf, dist, scale, toLocal, vec, type Pose, type Vec } from '../geometry/vec'
 import { createRng, type Rng } from './rng'
-import { decorate, makeJoint, type BumpShape, type Feature, type JointShape } from './shapes'
-import { DIFFICULTIES, type Board, type Difficulty, type Level, type LevelType, type Zone } from './types'
+import { makeJoint, type TenonShape } from './shapes'
+import { DIFFICULTIES, type Board, type Difficulty, type Level, type LevelType } from './types'
 import { validateLevel } from './validator'
 
-const WALL_THICKNESS = 0.95
-const PIPE_CLEARANCE = 0.85
 const MAX_ATTEMPTS = 500
+/** 左片、放樣圖、右片之間的間隔。 */
+const SPACING = 0.9
 
 interface Recipe {
+  /** lap：一根靠在另一根側邊；corner：兩根沿牆角相會。 */
+  layout: 'lap' | 'corner'
+  tenons: TenonShape[]
+  /** 榫頭木條的寬度；牆角關卡為斜口長度。 */
   width: [number, number]
-  height: [number, number]
-  /** 被推移的外框角數量，形成斜牆。 */
-  slants: number
-  /** 沒有牆的邊（0 上、1 右、2 下、3 左）。 */
-  open: number[]
-  features: Feature[]
-  pipes: number
-  joint?: JointShape
-  /** 整個場景的旋轉範圍（弧度）。 */
+  /** 榫口可能在左片，也可能在右片。 */
+  mirror: boolean
+  /** 原始木條相對放樣圖的最大偏轉（弧度）。 */
   tilt: number
 }
 
 function recipeFor(type: LevelType, d: Difficulty, rng: Rng): Recipe {
-  const base: Recipe = { width: [8, 11], height: [7, 9.5], slants: 1, open: [2], features: [], pipes: 0, tilt: d >= 3 ? 0.18 : 0 }
-  const anyShape: BumpShape[] = ['rect', 'tri', 'irregular']
-  const bump = (count: number, shapes: BumpShape[], recess = 0): Feature => ({ kind: 'bump', shapes, count, recess })
+  const base = { layout: 'lap' as const, width: [3.5, 4.3] as [number, number], mirror: d >= 2, tilt: d >= 3 ? 0.3 : 0 }
+  const wide = { ...base, width: [5, 5.8] as [number, number] }
+  const straight: TenonShape[] = ['rect', 'slant', 'tri', 'trapezoid']
   switch (type) {
-    case 'A': return base
-    case 'B': return { ...base, slants: 3, open: rng.pick([[1, 2], [2, 3]]) }
-    case 'C':
-      if (d <= 2) return { ...base, slants: rng.int(0, 1), features: [bump(1, anyShape)] }
-      return { ...base, slants: 2, features: [bump(rng.int(1, 2), anyShape, 0.25), bump(1, anyShape)] }
-    case 'D':
-      if (d <= 3) return { ...base, pipes: 1, features: rng.chance(0.3) ? [bump(1, ['arc'])] : [] }
-      return { ...base, slants: 2, pipes: 2, features: [bump(1, ['arc', 'rect'])] }
-    case 'E':
-      if (d <= 2) return { ...base, slants: 0, features: [{ kind: 'jagged', segments: 3 }] }
-      return { ...base, features: [{ kind: 'jagged', segments: rng.int(4, 5) }, { kind: 'jagged', segments: 3 }] }
-    case 'F':
-      if (d <= 3) return { ...base, slants: rng.int(0, 1), features: [{ kind: 'curved', arcs: 1 }] }
-      return { ...base, features: [{ kind: 'curved', arcs: rng.int(2, 3) }, bump(1, anyShape, 0.3)] }
-    case 'G':
-      if (d <= 3) return { ...base, width: [10, 12], joint: rng.pick(['line', 'poly', 'arc'] as const) }
-      return { ...base, width: [10.5, 12], slants: 2, joint: rng.pick(['poly', 'arc'] as const), features: [bump(1, [...anyShape, 'arc'])] }
-    case 'H': {
-      const compound: Recipe = {
-        ...base, width: [9.5, 12], height: [8.5, 10.5], slants: 2, pipes: 1, open: rng.chance(0.5) ? [2] : [],
-        features: [bump(1, anyShape, 0.5), rng.pick<Feature>([{ kind: 'jagged', segments: 3 }, { kind: 'curved', arcs: 1 }, bump(1, ['arc'])])],
-      }
-      if (d <= 4) return compound
-      return {
-        ...compound, width: [11, 13], pipes: rng.int(1, 2),
-        features: [...compound.features, bump(1, anyShape, 0.5)],
-        joint: rng.chance(0.4) ? rng.pick(['line', 'poly', 'arc'] as const) : undefined,
-      }
-    }
+    case 'A': return { ...base, tenons: ['rect'] }
+    case 'B': return { ...base, tenons: ['slant'] }
+    case 'C': return { ...base, tenons: ['tri'] }
+    case 'D': return { ...base, tenons: ['dovetail'] }
+    case 'E': return { ...base, tenons: ['trapezoid'] }
+    case 'F': return { ...base, tenons: ['arc'] }
+    case 'G': return { ...wide, tenons: [rng.pick(straight), rng.pick(straight)] }
+    case 'I': return { ...base, layout: 'corner', width: [4.4, 5.4], tenons: [] }
+    case 'J': return { ...base, layout: 'corner', width: [5.6, 6.4], tenons: [rng.pick<TenonShape>(['rect', 'slant', 'tri', 'dovetail', 'arc'])] }
+    case 'H': return { ...wide, tenons: rng.shuffle<TenonShape>(['arc', rng.pick<TenonShape>(['slant', 'tri', 'dovetail'])]) }
   }
 }
 
-interface Side { curves: Curve[]; wall: boolean }
+/**
+ * 合併後的外形。接合邊一律在 x = 0，由上往下；榫口木條（host）在負 x 側，榫頭木條（guest）在正 x 側。
+ */
+interface Layout {
+  corners: Vec[]
+  /** 外框中屬於 guest 的邊：起點與終點索引（不含）。 */
+  guest: [number, number]
+  /** 接合邊的上緣與長度。 */
+  top: number
+  contact: number
+  skew: number
+  axes: { host: Vec; guest: Vec }
+  /** host 是否也需要切斜口。 */
+  hostSpare: boolean
+  walls: Vec[][]
+  rot: number
+}
+
+/** 一根木條斜靠在另一根側邊：一根開榫口，另一根切斜口並留榫頭。 */
+function lapLayout(rng: Rng, recipe: Recipe): Layout {
+  const theta = rng.range(0.85, 1.15)
+  const hostWidth = rng.range(3, 3.8)
+  const contact = rng.range(...recipe.width) / Math.sin(theta)
+  const half = (contact + rng.range(4.5, 6)) / 2
+  const top = -half + rng.range(1.5, half * 2 - contact - 1.8)
+  const axis = vec(Math.sin(theta), Math.cos(theta))
+  const reach = rng.range(4, 5.5)
+  const [a, b] = [vec(0, top), vec(0, top + contact)]
+  return {
+    corners: [
+      vec(-hostWidth, -half), vec(0, -half), a, add(a, scale(axis, contact * axis.y + reach)),
+      add(b, scale(axis, reach)), b, vec(0, half), vec(-hostWidth, half),
+    ],
+    guest: [2, 5], top, contact, skew: axis.y / axis.x, axes: { host: vec(0, 1), guest: axis },
+    hostSpare: false, walls: [], rot: rng.range(0.3, 0.5),
+  }
+}
+
+/** 兩根木條各沿一面牆，在牆角相會；寬度不同時，斜口不會剛好平分夾角。 */
+function cornerLayout(rng: Rng, recipe: Recipe): Layout {
+  const contact = rng.range(...recipe.width)
+  const arm = () => { const phi = rng.range(2.1, 2.45); return vec(Math.sin(phi), Math.cos(phi)) }
+  const [guest, mirrored] = [arm(), arm()]
+  const host = vec(-mirrored.x, mirrored.y)
+  const [reachGuest, reachHost] = [rng.range(5, 6.5), rng.range(5, 6.5)]
+  const [inner, outer] = [vec(0, 0), vec(0, contact)]
+  const [guestEnd, hostEnd] = [scale(guest, reachGuest), scale(host, reachHost)]
+  const ceiling = Math.min(guestEnd.y, hostEnd.y) - 1.2
+  const ridge = vec(0, ceiling)
+  return {
+    corners: [
+      inner, guestEnd, add(outer, scale(guest, reachGuest - contact * guest.y)),
+      outer, add(outer, scale(host, reachHost - contact * host.y)), hostEnd,
+    ],
+    guest: [0, 3], top: 0, contact, skew: guest.y / guest.x, axes: { host, guest },
+    hostSpare: true, walls: [[inner, ridge, vec(hostEnd.x, ceiling), hostEnd], [inner, guestEnd, vec(guestEnd.x, ceiling), ridge]], rot: rng.range(-0.08, 0.08),
+  }
+}
 
 /** 產生單一候選場景；不保證合法，須經 validateLevel。 */
 function buildCandidate(rng: Rng, recipe: Recipe): Omit<Level, 'code' | 'difficulty' | 'type' | 'rejected'> | null {
-  const [w, h] = [rng.range(...recipe.width), rng.range(...recipe.height)]
-  const quad = [vec(-w / 2, -h / 2), vec(w / 2, -h / 2), vec(w / 2, h / 2), vec(-w / 2, h / 2)]
-  for (const i of rng.shuffle([0, 1, 2, 3]).slice(0, recipe.slants)) {
-    const inward = rng.range(1, 3)
-    // 只往單軸內縮，讓相鄰兩面牆中只有一面傾斜
-    if (rng.chance(0.5)) quad[i] = vec(quad[i].x - Math.sign(quad[i].x) * inward, quad[i].y)
-    else quad[i] = vec(quad[i].x, quad[i].y - Math.sign(quad[i].y) * inward)
-  }
+  const side = recipe.mirror && rng.chance(0.5) ? -1 : 1
+  const flip = (p: Vec) => vec(side * p.x, p.y)
+  const layout = (recipe.layout === 'lap' ? lapLayout : cornerLayout)(rng, recipe)
+  const { top, contact, skew } = layout
+  const joint = makeJoint(rng, { shapes: recipe.tenons, length: contact, skew, at: (t, d) => flip(vec(-d, top + t)), side })
+  if (!joint) return null
 
-  const splitTop = lerp(quad[0], quad[1], rng.range(0.38, 0.62))
-  const splitBottom = lerp(quad[2], quad[3], rng.range(0.38, 0.62))
-  const loop = recipe.joint
-    ? [quad[0], splitTop, quad[1], quad[2], splitBottom, quad[3]]
-    : quad
-  const sideOf = recipe.joint ? [0, 0, 1, 2, 2, 3] : [0, 1, 2, 3]
-  const isWall = (i: number) => !recipe.open.includes(sideOf[i])
-
-  const decorated = new Map<number, Feature>()
-  const wallSides = rng.shuffle(loop.map((_, i) => i).filter(isWall))
-  // 長邊優先，避免特徵擠在被接合線切短的邊
-  wallSides.sort((i, j) => Number(sideLength(loop, j) > 6) - Number(sideLength(loop, i) > 6))
-  recipe.features.forEach((f, i) => { if (i < wallSides.length) decorated.set(wallSides[i], f) })
-
-  const pose: Pose = { pos: vec(0, 0), rot: rng.range(-recipe.tilt, recipe.tilt) }
+  const pose: Pose = { pos: vec(0, 0), rot: side * layout.rot }
   const place = (c: Curve) => transform(c, pose)
-  const sides: Side[] = loop.map((a, i) => {
-    const b = loop[(i + 1) % loop.length]
-    const f = decorated.get(i)
-    return { curves: (f ? decorate(rng, a, b, f) : [line(a, b)]).map(place), wall: isWall(i) }
-  })
-  const joint = recipe.joint ? makeJoint(rng, splitTop, splitBottom, recipe.joint).map(place) : []
-  const curvesAt = (...idx: number[]) => idx.flatMap((i) => sides[i].curves)
-  const zoneLoops = recipe.joint
-    ? [[...curvesAt(0), ...joint, ...curvesAt(4, 5)], [...curvesAt(1, 2, 3), ...[...joint].reverse().map(reverseCurve)]]
-    : [curvesAt(0, 1, 2, 3)]
+  const corners = layout.corners.map(flip)
+  const outline = corners.map((p, i) => line(p, corners[(i + 1) % corners.length]))
+  const [from, to] = layout.guest
+  const region = (loop: Curve[]) => makeRegion(flattenLoop(loop.map(place)))
+  const spare = () => rng.range(0.8, 1.8)
+  const plank = (loop: Curve[], axis: Vec, extra: number): Plank => ({ region: region(loop), axis: pose.rot + angleOf(flip(axis)), spare: extra })
+  const host = plank([...outline.slice(0, from), ...joint, ...outline.slice(to)], layout.axes.host, layout.hostSpare ? spare() : 0)
+  const guest = plank([...outline.slice(from, to), ...[...joint].reverse().map(reverseCurve)], layout.axes.guest, spare())
+  const planks = side === 1 ? [host, guest] : [guest, host]
+  const edges = [...outline, ...joint].map(place)
+  const walls = layout.walls.map((w) => transformRegion(makeRegion(w.map(flip)), pose))
 
-  const outline = curvesAt(...loop.map((_, i) => i))
-  const obstacles = placePipes(rng, recipe.pipes, [...outline, ...joint], makeRegion(flattenLoop(outline)))
-  if (obstacles.length < recipe.pipes) return null
-  const pipes: Region = obstacles.flatMap((o) => makeRegion(flattenLoop(o)))
-  const target = difference(makeRegion(flattenLoop(outline)), pipes)
-  const zones: Zone[] = zoneLoops.map((l, board) => ({ board, region: difference(makeRegion(flattenLoop(l)), pipes) }))
-  const walls = buildWalls(sides, makeRegion(flattenLoop(outline)))
-  const joints = [...outline, ...joint]
-
-  return centerScene({
-    outline, obstacles, joint, target, zones, walls,
-    solids: union(walls, pipes),
-    edges: [...joints, ...obstacles.flat()],
-    vertices: uniquePoints(joints.map((c) => pointAt(c, 0)).concat(joint.map((c) => pointAt(c, 1)))),
-    boards: zones.map((z) => makeBoard(rng, z, pose.rot, recipe.tilt)),
+  return arrange({
+    outline: outline.map(place), joint: joint.map(place), edges,
+    vertices: uniquePoints(edges.map((c) => pointAt(c, 0))),
+    target: region(outline),
+    zones: planks.map((p, board) => ({ board, region: p.region })),
+    boards: planks.map((p) => makeBoard(rng, p, recipe.tilt)),
+    walls: side === 1 ? walls : walls.reverse(),
   })
 }
-
-/** 圓柱與邊界、彼此之間保留可供裁切的寬度；放不下時回傳數量不足，候選場景作廢。 */
-function placePipes(rng: Rng, count: number, borders: Curve[], inner: Region): Curve[][] {
-  const box = bounds(inner.flat())
-  const pipes: Curve[] = []
-  for (let tries = 0; tries < 60 && pipes.length < count; tries++) {
-    const c = vec(rng.range(box.min.x, box.max.x), rng.range(box.min.y, box.max.y))
-    const r = rng.range(0.7, 1.7)
-    const clear = [...borders, ...pipes].every((b) => nearestOn(b, c).d > r + PIPE_CLEARANCE)
-    if (clear && contains(inner, c)) pipes.push(circle(c, r))
-  }
-  return pipes.map((p) => [p])
-}
-
-const sideLength = (loop: Vec[], i: number) => dist(loop[i], loop[(i + 1) % loop.length])
 
 const uniquePoints = (pts: Vec[]) => pts.filter((p, i) => pts.findIndex((q) => dist(p, q) < 1e-6) === i)
 
-/** 由外框向外長出等厚牆體、填實凸出物內部，再沿開放邊切齊。 */
-function buildWalls(sides: Side[], inner: Region): Region {
-  const FILL = 1.8
-  const ring = difference(offset(inner, WALL_THICKNESS), inner)
-  // 聯集原本的環：閉運算會在內孔銳角處回長過頭而吃進牆體
-  const solid = difference(union(ring, offset(offset(ring, FILL), -FILL)), inner)
-  const openings = sides.filter((s) => !s.wall).flatMap((s) => {
-    const [a, b] = [pointAt(s.curves[0], 0), pointAt(s.curves[s.curves.length - 1], 1)]
-    const along = scale(norm(sub(b, a)), WALL_THICKNESS * 2.5)
-    const outward = scale(perp(along), -1)
-    const [from, to] = [sub(a, along), add(b, along)]
-    return makeRegion([from, to, add(to, outward), add(from, outward)])
-  })
-  return difference(solid, openings)
-}
+interface Plank { region: Vec[][]; axis: number; spare: number }
 
-/** 場景置於左側、材料置於右側，全部共用同一世界座標。 */
-function centerScene<T extends Pick<Level, 'outline' | 'obstacles' | 'joint' | 'edges' | 'vertices' | 'target' | 'zones' | 'walls' | 'solids' | 'boards'>>(s: T): T {
-  const box = bounds([...s.walls.flat(), ...s.target.flat()])
-  const shift: Pose = { pos: vec(-1 - box.max.x, -(box.min.y + box.max.y) / 2), rot: 0 }
-  const moveCurves = (cs: Curve[]) => cs.map((c) => transform(c, shift))
-  let x = 1
-  const boards = s.boards.map((b): Board => {
-    const bb = bounds(transformRegion(b.region, { pos: vec(0, 0), rot: b.pose.rot }).flat())
-    const pos = vec(x - bb.min.x, -(bb.min.y + bb.max.y) / 2)
-    x += bb.max.x - bb.min.x + 0.7
-    return { ...b, pose: { pos, rot: b.pose.rot } }
-  })
+/** 寬度與遠端皆為成品尺寸，只在接合端多留 spare，玩家因此只需處理接合處。 */
+function makeBoard(rng: Rng, { region, axis, spare }: Plank, tilt: number): Board {
+  const { min, max } = bounds(region.flat().map((p) => toLocal({ pos: vec(0, 0), rot: axis }, p)))
+  const [hl, hw] = [(max.x - min.x + spare) / 2, (max.y - min.y) / 2]
   return {
-    ...s,
-    outline: moveCurves(s.outline),
-    obstacles: s.obstacles.map(moveCurves),
-    joint: moveCurves(s.joint),
-    edges: moveCurves(s.edges),
-    vertices: s.vertices.map((v) => vec(v.x + shift.pos.x, v.y + shift.pos.y)),
-    target: transformRegion(s.target, shift),
-    zones: s.zones.map((z) => ({ ...z, region: transformRegion(z.region, shift) })),
-    walls: transformRegion(s.walls, shift),
-    solids: transformRegion(s.solids, shift),
-    boards,
+    region: makeRegion([vec(-hl, -hw), vec(hl, -hw), vec(hl, hw), vec(-hl, hw)]),
+    pose: { pos: vec(0, 0), rot: axis + rng.range(-tilt, tilt) },
   }
 }
 
-function makeBoard(rng: Rng, zone: Zone, sceneRot: number, tilt: number): Board {
-  const upright = transformRegion(zone.region, { pos: vec(0, 0), rot: -sceneRot })
-  const box = bounds(upright.flat())
-  const [hw, hh] = [(box.max.x - box.min.x + rng.range(0.8, 2)) / 2, (box.max.y - box.min.y + rng.range(0.8, 2)) / 2]
+/** 放樣圖置中，左右兩側各放一片木條。 */
+function arrange<T extends Pick<Level, 'outline' | 'joint' | 'edges' | 'vertices' | 'target' | 'zones' | 'boards' | 'walls'>>(s: T): T {
+  const { min, max } = bounds([s.target, ...s.walls].flat(2))
+  const shift: Pose = { pos: vec(-(min.x + max.x) / 2, -(min.y + max.y) / 2), rot: 0 }
+  const reach = (max.x - min.x) / 2 + SPACING
+  const move = (cs: Curve[]) => cs.map((c) => transform(c, shift))
   return {
-    region: makeRegion([vec(-hw, -hh), vec(hw, -hh), vec(hw, hh), vec(-hw, hh)]),
-    pose: { pos: vec(0, 0), rot: tilt ? rng.range(-tilt, tilt) : 0 },
+    ...s,
+    outline: move(s.outline),
+    joint: move(s.joint),
+    edges: move(s.edges),
+    vertices: s.vertices.map((v) => add(v, shift.pos)),
+    target: transformRegion(s.target, shift),
+    zones: s.zones.map((z) => ({ ...z, region: transformRegion(z.region, shift) })),
+    walls: s.walls.map((w) => transformRegion(w, shift)),
+    boards: s.boards.map((b, i) => {
+      // 木條對稱於自身中心，外接框半寬即為所需距離
+      const halfWidth = bounds(transformRegion(b.region, { pos: vec(0, 0), rot: b.pose.rot }).flat()).max.x
+      return { ...b, pose: { ...b.pose, pos: vec((i ? 1 : -1) * (reach + halfWidth), 0) } }
+    }),
   }
 }
 

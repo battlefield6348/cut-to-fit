@@ -17,7 +17,7 @@ export function seedSuite(type: LevelType) {
       const ideal = evaluate(level, level.zones)
       expect(ideal.grade).toBe('S')
       expect(ideal.fit).toBeGreaterThan(99.99)
-      expect(ideal.collisionArea).toBeLessThan(1e-3)
+      expect(ideal.overlapArea).toBeLessThan(1e-3)
     }
   })
 }

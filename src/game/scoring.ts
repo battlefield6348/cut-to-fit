@@ -12,7 +12,7 @@ export interface Placed { board: number; region: Region }
 export interface Score {
   fit: number
   grade: Grade
-  /** 每個安裝區都有對應的材料。 */
+  /** 左右兩片都已放上放樣圖。 */
   installed: boolean
   gap: Region
   excess: Region
@@ -20,21 +20,19 @@ export interface Score {
   excessArea: number
   /** 理想邊界與實際邊界的最大偏差（公分）。 */
   maxDeviation: number
-  /** 雙材料關卡的最大接縫寬度；單材料為 null。 */
+  /** 兩片之間的最大接縫寬度；尚未裝齊時為 null。 */
   seam: number | null
-  /** 與牆體或障礙物重疊的面積。 */
-  collisionArea: number
   /** 材料彼此重疊的面積。 */
   overlapArea: number
   waste: number
 }
 
 /** 各評級同時要求契合度與局部偏差，避免大面積掩蓋局部錯誤。 */
-const GRADES: { grade: Grade; fit: number; deviation: number; collision: number }[] = [
-  { grade: 'S', fit: 99.5, deviation: 0.12, collision: 0.3 },
-  { grade: 'A', fit: 98, deviation: 0.3, collision: 0.6 },
-  { grade: 'B', fit: 95, deviation: 0.7, collision: 1.6 },
-  { grade: 'C', fit: 90, deviation: 1.4, collision: 4 },
+const GRADES: { grade: Grade; fit: number; deviation: number; overlap: number }[] = [
+  { grade: 'S', fit: 99.5, deviation: 0.12, overlap: 0.3 },
+  { grade: 'A', fit: 98, deviation: 0.3, overlap: 0.6 },
+  { grade: 'B', fit: 95, deviation: 0.7, overlap: 1.6 },
+  { grade: 'C', fit: 90, deviation: 1.4, overlap: 4 },
 ]
 
 const SAMPLE_STEP = 0.15
@@ -61,9 +59,8 @@ export function evaluate(level: Level, pieces: Placed[]): Score {
   })
 
   const fit = (matched / (area(union(level.target, all)) + overlapArea)) * 100
-  const collisionArea = area(intersection(all, level.solids))
   const boardArea = level.boards.reduce((s, b) => s + area(b.region), 0)
-  const passed = GRADES.find((g) => fit >= g.fit && maxDeviation <= g.deviation && collisionArea + overlapArea <= g.collision)
+  const passed = GRADES.find((g) => fit >= g.fit && maxDeviation <= g.deviation && overlapArea <= g.overlap)
   return {
     fit,
     grade: installed && passed ? passed.grade : 'D',
@@ -73,8 +70,7 @@ export function evaluate(level: Level, pieces: Placed[]): Score {
     gapArea: area(gap),
     excessArea: area(excess),
     maxDeviation,
-    seam: level.joint.length && installed ? seamWidth(level, byZone) : null,
-    collisionArea,
+    seam: installed ? seamWidth(level, byZone) : null,
     overlapArea,
     waste: (1 - matched / boardArea) * 100,
   }
