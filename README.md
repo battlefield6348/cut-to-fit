@@ -18,7 +18,7 @@
 ```bash
 npm install
 npm run dev        # 開發伺服器
-npm test           # 單元、整合與 8 類 × 1,000 組種子測試
+npm test           # 單元、整合與 9 類 × 1,000 組種子測試
 npx playwright install chromium && npm run test:e2e
 npm run build
 ```

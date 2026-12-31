@@ -7,6 +7,7 @@ export type Feature =
   | { kind: 'bump'; shapes: BumpShape[]; count: number; recess: number }
   | { kind: 'jagged'; segments: number }
   | { kind: 'curved'; arcs: number }
+  | { kind: 'stairs'; steps: number }
 
 const polyline = (pts: Vec[]): Curve[] => pts.slice(1).map((p, i) => line(pts[i], p))
 
@@ -19,6 +20,8 @@ export function decorate(rng: Rng, a: Vec, b: Vec, feature: Feature): Curve[] {
   const at = (t: number, d: number) => add(a, add(scale(along, t), scale(inward, d)))
 
   if (feature.kind === 'jagged') return polyline(jagged(rng, L, feature.segments).map((p) => at(p.x, p.y)))
+
+  if (feature.kind === 'stairs') return polyline(stairs(rng, L, feature.steps).map((p) => at(p.x, p.y)))
 
   if (feature.kind === 'curved') {
     const breaks = divide(rng, L, feature.arcs).map((t) => at(t, 0))
@@ -64,6 +67,17 @@ function divide(rng: Rng, L: number, n: number): number[] {
 
 function jagged(rng: Rng, L: number, segments: number): Vec[] {
   return divide(rng, L, segments).map((t, i) => vec(t, i === 0 || i === segments ? 0 : rng.range(-1.5, 1.5)))
+}
+
+/** 連續直角階梯：每階的凸角落在以該段為直徑的半圓上，必為 90°。 */
+function stairs(rng: Rng, L: number, steps: number): Vec[] {
+  const breaks = divide(rng, L, steps)
+  return breaks.flatMap((t, i) => {
+    if (i === steps) return [vec(t, 0)]
+    const w = breaks[i + 1] - t
+    const angle = rng.range(0.6, 0.97)
+    return [vec(t, 0), vec(t + w * Math.cos(angle) ** 2, w * Math.cos(angle) * Math.sin(angle))]
+  })
 }
 
 export type JointShape = 'line' | 'poly' | 'arc'

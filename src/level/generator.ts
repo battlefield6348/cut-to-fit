@@ -46,6 +46,9 @@ function recipeFor(type: LevelType, d: Difficulty, rng: Rng): Recipe {
     case 'G':
       if (d <= 3) return { ...base, width: [10, 12], joint: rng.pick(['line', 'poly', 'arc'] as const) }
       return { ...base, width: [10.5, 12], slants: 2, joint: rng.pick(['poly', 'arc'] as const), features: [bump(1, [...anyShape, 'arc'])] }
+    case 'I':
+      if (d <= 3) return { ...base, slants: d - 2, features: [{ kind: 'stairs', steps: d + 1 }] }
+      return { ...base, features: [{ kind: 'stairs', steps: rng.int(4, 5) }, { kind: 'stairs', steps: 3 }] }
     case 'H': {
       const compound: Recipe = {
         ...base, width: [9.5, 12], height: [8.5, 10.5], slants: 2, pipes: 1, open: rng.chance(0.5) ? [2] : [],
@@ -144,7 +147,8 @@ function buildWalls(sides: Side[], inner: Region): Region {
   const solid = difference(union(ring, offset(offset(ring, FILL), -FILL)), inner)
   const openings = sides.filter((s) => !s.wall).flatMap((s) => {
     const [a, b] = [pointAt(s.curves[0], 0), pointAt(s.curves[s.curves.length - 1], 1)]
-    const along = scale(norm(sub(b, a)), WALL_THICKNESS * 2.5)
+    // 須超過 offset 的斜接上限（4 倍），否則尖角外側會留下懸空碎牆
+    const along = scale(norm(sub(b, a)), WALL_THICKNESS * 4.5)
     const outward = scale(perp(along), -1)
     const [from, to] = [sub(a, along), add(b, along)]
     return makeRegion([from, to, add(to, outward), add(from, outward)])
